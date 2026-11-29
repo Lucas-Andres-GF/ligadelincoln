@@ -58,7 +58,6 @@ export default function HistoricalChampions({ categoriaId }) {
       setTorneos(sortTorneos(torneosResult.data || []))
       setPalmares((palmaresResult.data || []).map((row) => ({
         ...row,
-        nombre: row.tipo === 'matematico' ? 'Campeón' : row.nombre,
         club: { nombre: row.club_nombre },
       })))
       setStatus('ready')
@@ -148,14 +147,12 @@ export default function HistoricalChampions({ categoriaId }) {
                         />
                         <div className='min-w-0'>
                           <p className='truncate font-[var(--font-display)] text-sm font-bold uppercase tracking-wide text-green-100'>{champions[0].clubName}</p>
-                          {championGroup.title && (
-                            <p className='truncate text-[9px] font-bold uppercase tracking-wide text-yellow-300/80'>{championGroup.title}</p>
-                          )}
+                          <p className='text-[9px] font-bold uppercase tracking-wide text-yellow-300/80'>Campeón de {torneo.nombre}</p>
                         </div>
                       </>
                     ) : isSharedChampionship ? (
                       <div className='min-w-0'>
-                        <p className='text-[9px] font-bold uppercase tracking-wide text-yellow-300/80'>Campeonato compartido</p>
+                        <p className='text-[9px] font-bold uppercase tracking-wide text-yellow-300/80'>Campeones compartidos de {torneo.nombre}</p>
                         <ul
                           className='mt-1.5 flex flex-wrap gap-x-4 gap-y-2'
                           aria-label={`Campeones compartidos de ${torneo.nombre} en ${category.label}`}
