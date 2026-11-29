@@ -60,8 +60,7 @@ export default function DivisionChampion({ categoriaId }) {
   if (champions.length === 0) return null
 
   const [first] = champions
-  const calculated = first.tipo === 'matematico'
-  const title = champions.length > 1 ? 'Campeones compartidos' : calculated ? 'Campeón matemático' : 'Campeón'
+  const title = champions.length > 1 ? 'Campeones compartidos' : 'Campeón'
 
   return (
     <section id='campeon' aria-labelledby='campeon-title' className='relative isolate mb-5 flex flex-wrap items-center gap-x-6 gap-y-3 overflow-hidden rounded-2xl border border-yellow-300/30 bg-[linear-gradient(110deg,#24371a,#0b2e1a_66%)] px-4 py-4 shadow-lg sm:px-6'>
@@ -78,11 +77,6 @@ export default function DivisionChampion({ categoriaId }) {
         </h2>
         <p className='mt-1 text-xs text-green-100/75'>{first.torneo_nombre}</p>
       </div>
-      {calculated && (
-        <p className='w-full border-t border-yellow-300/15 pt-2 text-xs text-green-100/80 sm:w-auto sm:border-0 sm:pt-0'>
-          <strong className='text-yellow-200'>{first.puntos} pts</strong> · Máximo de un rival: {first.maximo_rival} pts
-        </p>
-      )}
     </section>
   )
 }
