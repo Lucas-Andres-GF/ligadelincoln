@@ -339,6 +339,8 @@ def _goal_counts(
     visitor_goals: dict[int, int] = {}
     local_own_goals: dict[int, int] = {}
     visitor_own_goals: dict[int, int] = {}
+    unconfirmed_local_goals = 0
+    unconfirmed_visitor_goals = 0
     previous = (0, 0)
     for source_row, cells in rows:
         if len(cells) <= 7:
@@ -372,6 +374,12 @@ def _goal_counts(
         visitor_delta = current[1] - previous[1]
         if (local_delta, visitor_delta) not in {(1, 0), (0, 1)}:
             raise LineupParseError(f"Malformed scoring sequence at source row {source_row}")
+        if identity_text(scorer) == "A CONFIRMAR":
+            # The official score advances even when the scorer has not been published.
+            unconfirmed_local_goals += local_delta
+            unconfirmed_visitor_goals += visitor_delta
+            previous = current
+            continue
         actor, is_own_goal = _parse_goal_actor(scorer, source_row)
         if local_delta == 1:
             actor_players, target = (
@@ -394,8 +402,8 @@ def _goal_counts(
         previous = current
 
     attributed_score = (
-        sum(local_goals.values()) + sum(visitor_own_goals.values()),
-        sum(visitor_goals.values()) + sum(local_own_goals.values()),
+        sum(local_goals.values()) + sum(visitor_own_goals.values()) + unconfirmed_local_goals,
+        sum(visitor_goals.values()) + sum(local_own_goals.values()) + unconfirmed_visitor_goals,
     )
     if previous != final_score or attributed_score != final_score:
         raise LineupParseError(

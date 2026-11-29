@@ -278,6 +278,16 @@ class LineupParsingTests(unittest.TestCase):
             all(player.own_goals == 0 for player in (*match.local_players, *match.visitor_players))
         )
 
+    def test_unconfirmed_scorer_advances_score_without_crediting_a_player(self) -> None:
+        match = lineups.parse_lineups_html(
+            single_match_html(
+                (1, 1),
+                (("A CONFIRMAR", "1-0"), ("JOSÉ GÓMEZ", "1-1")),
+            )
+        )[0]
+        self.assertEqual(sum(player.goals for player in match.local_players), 0)
+        self.assertEqual(sum(player.goals for player in match.visitor_players), 1)
+
     def test_local_own_goal_is_attributed_to_local_actor_not_normal_goals(self) -> None:
         match = lineups.parse_lineups_html(
             single_match_html((0, 1), (("JUAN PÉREZ (E/C)", "0-1"),))
