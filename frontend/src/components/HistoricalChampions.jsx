@@ -56,7 +56,11 @@ export default function HistoricalChampions({ categoriaId }) {
       }
 
       setTorneos(sortTorneos(torneosResult.data || []))
-      setPalmares((palmaresResult.data || []).map((row) => ({ ...row, club: { nombre: row.club_nombre } })))
+      setPalmares((palmaresResult.data || []).map((row) => ({
+        ...row,
+        nombre: row.tipo === 'matematico' ? 'Campeón' : row.nombre,
+        club: { nombre: row.club_nombre },
+      })))
       setStatus('ready')
     }
 
