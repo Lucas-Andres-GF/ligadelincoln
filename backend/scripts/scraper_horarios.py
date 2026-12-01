@@ -696,6 +696,23 @@ def _database_client() -> Any:
     return supabase
 
 
+def scope_december_2026_schedule(rows, tournament_id):
+    """Separate the annual Primera fixtures from the shared December bulletin."""
+    if tournament_id not in (3, 4):
+        return rows
+
+    annual_slots = {
+        ("2026-12-03", 10, 7), ("2026-12-06", 6, 10),
+        ("2026-12-09", 7, 6), ("2026-12-13", 7, 10),
+        ("2026-12-16", 10, 6), ("2026-12-20", 6, 7),
+    }
+
+    def is_annual(row):
+        return row.category_id == 1 and (row.date, row.local_id, row.visitor_id) in annual_slots
+
+    return [row for row in rows if is_annual(row) == (tournament_id == 4)]
+
+
 def main(
     argv: Optional[Sequence[str]] = None,
     *,
@@ -716,6 +733,7 @@ def main(
         html = (fetcher or fetch_schedule_html)(args.source, args.timeout)
         parsed_rows = parse_schedule_html(html)
         calculated_rows = calculate_schedule_times(parsed_rows)
+        calculated_rows = scope_december_2026_schedule(calculated_rows, context.tournament_id)
         client = (client_factory or _database_client)()
         inventory = read_fixture_inventory(client, context.tournament_id)
         plan = build_update_plan(calculated_rows, inventory, context.tournament_id)

@@ -1,11 +1,13 @@
 ---
 import Layout from "../layouts/Layout.astro";
 import DivisionDashboard from "../components/DivisionDashboard.astro";
+import AnnualFixtureLink from "../components/AnnualFixtureLink.astro";
 ---
 
 <Layout
   title="Primera División - Liga De Lincoln | Fixture y Posiciones 2026"
   description="Fixture completo y tabla de posiciones de la Primera División de la Liga Amateur de Lincoln. Seguimiento en vivo de todos los partidos del torneo seleccionado 2026."
 >
+  <AnnualFixtureLink />
   <DivisionDashboard categoriaId={1} divisionLabel='Primera División' />
 </Layout>

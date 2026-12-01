@@ -1,7 +1,9 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { createClient } from "@supabase/supabase-js";
 import { slugify } from "../utils/slugify";
 import { ACTIVE_TORNEO_ID } from "../config/torneo";
+import { ANNUAL_TOURNAMENT_SLUG } from "../config/annualTournament";
+import { compareAnnualMatchDates, formByClub } from "../utils/annualStandings";
 import { withTorneoParam } from "../utils/torneoSelection";
 import { buildMatchStateUpdate, hasCompleteScore, isMatchPlayed } from "../utils/matchState";
 
@@ -12,8 +14,6 @@ const CATEGORIAS = [
   { id: 4, nombre: "novena" },
   { id: 5, nombre: "decima" },
 ];
-
-const TOTAL_FECHAS = 11;
 
 function getEscudoPath(nombre) {
   if (!nombre) return '/escudos/argentino.png'
@@ -111,7 +111,40 @@ function detectarFechaActual(grouped) {
 }
 
 export default function AdminPartidos({ supabaseUrl, supabaseKey }) {
-  const supabase = createClient(supabaseUrl, supabaseKey);
+  const supabase = useMemo(() => createClient(supabaseUrl, supabaseKey), [supabaseUrl, supabaseKey]);
+  const [annual, setAnnual] = useState(null);
+  const [torneoId, setTorneoId] = useState(ACTIVE_TORNEO_ID);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function loadAnnualTournament() {
+      const { data } = await supabase.from("torneos").select("id,nombre")
+        .eq("slug", ANNUAL_TOURNAMENT_SLUG).maybeSingle();
+      if (!cancelled && data) setAnnual(data);
+    }
+    void loadAnnualTournament();
+    return () => { cancelled = true; };
+  }, [supabase]);
+
+  const isAnnual = annual !== null && torneoId === annual.id;
+  return (
+    <>
+      {annual && (
+        <label className="mx-4 mt-4 grid max-w-sm gap-1 text-sm font-semibold text-green-100">
+          Torneo para editar partidos
+          <select className="rounded-lg border border-green-800 bg-green-950 p-2" value={torneoId ?? ""} onChange={(e) => setTorneoId(Number(e.target.value) || null)}>
+            <option value={ACTIVE_TORNEO_ID ?? ""}>Torneo principal</option>
+            <option value={annual.id}>{annual.nombre}</option>
+          </select>
+        </label>
+      )}
+      <MatchEditor key={torneoId} supabase={supabase} torneoId={torneoId} isAnnual={isAnnual} />
+    </>
+  );
+}
+
+function MatchEditor({ supabase, torneoId, isAnnual }) {
+  const totalFechas = isAnnual ? 6 : 11;
   const [categoria, setCategoria] = useState(1);
   const [allMatches, setAllMatches] = useState({});
   const [fechaActual, setFechaActual] = useState(null);
@@ -124,7 +157,7 @@ export default function AdminPartidos({ supabaseUrl, supabaseKey }) {
   const [partidoEditando, setPartidoEditando] = useState(null);
 
   useEffect(() => {
-    if (ACTIVE_TORNEO_ID === null) {
+    if (torneoId === null) {
       setAllMatches({});
       setFechaActual(null);
       setError("Falta configurar un ID de torneo activo válido para administrar partidos.");
@@ -137,7 +170,7 @@ export default function AdminPartidos({ supabaseUrl, supabaseKey }) {
   async function fetchPartidos() {
     setAllMatches({});
     setFechaActual(null);
-    if (ACTIVE_TORNEO_ID === null) {
+    if (torneoId === null) {
       setError("Falta configurar un ID de torneo activo válido para administrar partidos.");
       setLoading(false);
       return;
@@ -166,7 +199,7 @@ export default function AdminPartidos({ supabaseUrl, supabaseKey }) {
           visitante:visitante_id ( nombre )
         `)
         .eq("categoria_id", categoria)
-        .eq("torneo_id", ACTIVE_TORNEO_ID)
+        .eq("torneo_id", torneoId)
         .order("fecha_id")
         .order("id");
 
@@ -218,28 +251,32 @@ export default function AdminPartidos({ supabaseUrl, supabaseKey }) {
   }
 
   async function recalcularPosiciones(categoriaId) {
-    if (ACTIVE_TORNEO_ID === null) {
+    if (torneoId === null) {
       throw new Error("No hay un torneo activo válido configurado.");
     }
-    const [{ data: posiciones, error: posicionesError }, { data: partidos, error: partidosError }] = await Promise.all([
+    const [{ data: posiciones, error: posicionesError }, { data: partidos, error: partidosError }, initialForm] = await Promise.all([
       supabase
         .from("posiciones")
         .select("id, torneo_id, categoria_id, club_id")
         .eq("categoria_id", categoriaId)
-        .eq("torneo_id", ACTIVE_TORNEO_ID),
+        .eq("torneo_id", torneoId),
       supabase
         .from("partidos")
-        .select("torneo_id, categoria_id, local_id, visitante_id, goles_local, goles_visitante, estado, fecha_id, id")
+        .select("torneo_id, categoria_id, local_id, visitante_id, goles_local, goles_visitante, estado, fecha_id, id, dia")
         .eq("categoria_id", categoriaId)
-        .eq("torneo_id", ACTIVE_TORNEO_ID)
+        .eq("torneo_id", torneoId)
         .order("fecha_id")
         .order("id"),
+      isAnnual ? supabase.from("racha_inicial_torneo").select("club_id,ultimos_5")
+        .eq("torneo_id", torneoId).eq("categoria_id", categoriaId) : { data: [] },
     ]);
 
     if (posicionesError) throw posicionesError;
     if (partidosError) throw partidosError;
+    if (initialForm.error) throw initialForm.error;
 
     const tabla = new Map();
+    const forms = formByClub(initialForm.data ?? []);
     const posicionPorClub = new Map((posiciones || []).map((posicion) => [posicion.club_id, posicion]));
 
     function asegurarClub(clubId) {
@@ -257,7 +294,7 @@ export default function AdminPartidos({ supabaseUrl, supabaseKey }) {
         gf: 0,
         gc: 0,
         dif: 0,
-        ultimos_5: [],
+        ultimos_5: [...(forms.get(clubId) ?? [])],
       });
     }
 
@@ -265,7 +302,9 @@ export default function AdminPartidos({ supabaseUrl, supabaseKey }) {
       asegurarClub(posicion.club_id);
     }
 
-    for (const partido of partidos || []) {
+    const matches = partidos || [];
+    if (isAnnual) matches.sort(compareAnnualMatchDates);
+    for (const partido of matches) {
       asegurarClub(partido.local_id);
       asegurarClub(partido.visitante_id);
 
@@ -308,7 +347,7 @@ export default function AdminPartidos({ supabaseUrl, supabaseKey }) {
 
     const rows = Array.from(tabla.values()).map((row) => ({
       ...row,
-      torneo_id: ACTIVE_TORNEO_ID,
+      torneo_id: torneoId,
       dif: row.gf - row.gc,
       ultimos_5: row.ultimos_5.slice(-5),
     }));
@@ -327,7 +366,7 @@ export default function AdminPartidos({ supabaseUrl, supabaseKey }) {
   }
 
   async function guardarPartido(id) {
-    if (ACTIVE_TORNEO_ID === null) {
+    if (torneoId === null) {
       alert("No se puede guardar: falta configurar un torneo activo válido.");
       return;
     }
@@ -353,7 +392,7 @@ export default function AdminPartidos({ supabaseUrl, supabaseKey }) {
       .from("partidos")
       .update(updates)
       .eq("id", id)
-      .eq("torneo_id", ACTIVE_TORNEO_ID);
+      .eq("torneo_id", torneoId);
 
     if (error) {
       alert("Error al guardar: " + error.message);
@@ -376,7 +415,7 @@ export default function AdminPartidos({ supabaseUrl, supabaseKey }) {
   }
 
   async function resetPartido(id) {
-    if (ACTIVE_TORNEO_ID === null) {
+    if (torneoId === null) {
       alert("No se puede resetear: falta configurar un torneo activo válido.");
       return;
     }
@@ -398,7 +437,7 @@ export default function AdminPartidos({ supabaseUrl, supabaseKey }) {
         goles_visitante: null,
       })
       .eq("id", id)
-      .eq("torneo_id", ACTIVE_TORNEO_ID);
+      .eq("torneo_id", torneoId);
 
     if (error) {
       alert("Error al resetear: " + error.message);
@@ -448,7 +487,7 @@ export default function AdminPartidos({ supabaseUrl, supabaseKey }) {
 
   const matches = allMatches[fechaActual] || [];
 
-  if (ACTIVE_TORNEO_ID === null) {
+  if (torneoId === null) {
     return (
       <div className="p-4 text-center text-red-300" role="alert">
         No se puede administrar partidos: PUBLIC_ACTIVE_TORNEO_ID no contiene un ID canónico válido.
@@ -465,7 +504,7 @@ export default function AdminPartidos({ supabaseUrl, supabaseKey }) {
           onChange={(e) => setCategoria(Number(e.target.value))}
           className="px-4 py-2 bg-green-950/30 border border-green-900/50 rounded-lg text-green-400 focus:outline-none focus:border-green-500 font-bold text-sm uppercase"
         >
-          {CATEGORIAS.map((cat) => (
+          {CATEGORIAS.filter((cat) => !isAnnual || cat.id === 1).map((cat) => (
             <option key={cat.id} value={cat.id}>
               {cat.nombre.charAt(0).toUpperCase() + cat.nombre.slice(1)}
             </option>
@@ -505,7 +544,7 @@ export default function AdminPartidos({ supabaseUrl, supabaseKey }) {
 
             {dropdownOpen && (
               <div className="absolute top-full left-1/2 -translate-x-1/2 mt-1 bg-[#143814] border border-green-900/60 rounded-lg shadow-xl z-50 overflow-y-auto max-h-60">
-                {Array.from({ length: TOTAL_FECHAS }, (_, i) => i + 1).map(
+                {Array.from({ length: totalFechas }, (_, i) => i + 1).map(
                   (f) => (
                     <button
                       key={f}
@@ -528,8 +567,8 @@ export default function AdminPartidos({ supabaseUrl, supabaseKey }) {
           </div>
 
           <button
-            onClick={() => setFechaActual((f) => Math.min(TOTAL_FECHAS, f + 1))}
-            disabled={fechaActual === TOTAL_FECHAS}
+            onClick={() => setFechaActual((f) => Math.min(totalFechas, f + 1))}
+            disabled={fechaActual === totalFechas}
             className="w-8 h-8 flex items-center justify-center rounded-lg bg-green-900/40 text-green-400 hover:bg-green-400 hover:text-black transition-all cursor-pointer disabled:opacity-30"
           >
             ›
@@ -558,7 +597,7 @@ export default function AdminPartidos({ supabaseUrl, supabaseKey }) {
                 >
                   <span className="text-[10px] text-green-700 font-mono w-10 shrink-0 text-center"></span>
                   <a
-                    href={withTorneoParam(`/club/${slugify(match.local?.nombre || "")}`, ACTIVE_TORNEO_ID)}
+                    href={withTorneoParam(`/club/${slugify(match.local?.nombre || "")}`, torneoId)}
                     className="flex items-center gap-1.5 flex-1 justify-end min-w-0 hover:opacity-80"
                   >
                     {match.local?.nombre && (
@@ -601,7 +640,7 @@ export default function AdminPartidos({ supabaseUrl, supabaseKey }) {
                   ) : (match.hora ? `${formatearFecha(match.dia) || "A DEFINIR"} - ${match.hora.slice(0, 5)}hs` : (formatearFecha(match.dia) || <span className="font-bold text-green-400">A DEFINIR</span>))}
                 </span>
                 <a
-                  href={withTorneoParam(`/club/${slugify(match.local?.nombre || "")}`, ACTIVE_TORNEO_ID)}
+                  href={withTorneoParam(`/club/${slugify(match.local?.nombre || "")}`, torneoId)}
                   className="flex items-center gap-1.5 flex-1 justify-end min-w-0 hover:opacity-80"
                 >
                   <span className="truncate text-green-100 font-semibold text-right">
@@ -631,7 +670,7 @@ export default function AdminPartidos({ supabaseUrl, supabaseKey }) {
                   )}
                 </div>
                 <a
-                  href={withTorneoParam(`/club/${slugify(match.visitante?.nombre || "")}`, ACTIVE_TORNEO_ID)}
+                  href={withTorneoParam(`/club/${slugify(match.visitante?.nombre || "")}`, torneoId)}
                   className="flex items-center gap-1.5 flex-1 min-w-0 hover:opacity-80"
                 >
                   {match.visitante?.nombre && (

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { createClient } from '@supabase/supabase-js'
 import { ACTIVE_TORNEO_ID } from '../config/torneo'
+import { ANNUAL_TOURNAMENT_SLUG } from '../config/annualTournament'
 import AdminScraperSchedules from './AdminScraperSchedules'
 import AdminPendingMatches from './AdminPendingMatches'
 
@@ -96,6 +97,8 @@ function StatusPill({ status }) {
 export default function AdminScrapers({ supabaseUrl, supabaseKey }) {
   const supabase = useMemo(() => createClient(supabaseUrl, supabaseKey), [supabaseUrl, supabaseKey])
   const [scraper, setScraper] = useState('horarios')
+  const [annualTournament, setAnnualTournament] = useState(null)
+  const [annualSchedule, setAnnualSchedule] = useState(false)
   const [mode, setMode] = useState('preview')
   const [categoria, setCategoria] = useState('')
   const [fecha, setFecha] = useState('')
@@ -146,6 +149,17 @@ export default function AdminScrapers({ supabaseUrl, supabaseKey }) {
   }, [supabase])
 
   useEffect(() => {
+    let cancelled = false
+    async function loadAnnualTournament() {
+      const { data } = await supabase.from('torneos').select('id,nombre')
+        .eq('slug', ANNUAL_TOURNAMENT_SLUG).maybeSingle()
+      if (!cancelled && data) setAnnualTournament(data)
+    }
+    void loadAnnualTournament()
+    return () => { cancelled = true }
+  }, [supabase])
+
+  useEffect(() => {
     refresh()
     const interval = window.setInterval(() => refresh({ quiet: true }), 4000)
     return () => window.clearInterval(interval)
@@ -187,7 +201,7 @@ export default function AdminScrapers({ supabaseUrl, supabaseKey }) {
     const payload = {
       scraper,
       mode,
-      torneo_id: ACTIVE_TORNEO_ID,
+      torneo_id: scraper === 'horarios' && annualSchedule && annualTournament ? annualTournament.id : ACTIVE_TORNEO_ID,
       categoria: acceptsCategory && categoria ? categoria : null,
       fecha: needsFecha ? Number(fecha) : null,
     }
@@ -258,6 +272,15 @@ export default function AdminScrapers({ supabaseUrl, supabaseKey }) {
           </div>
 
           <div className='mt-5 grid gap-4 sm:grid-cols-2'>
+            {scraper === 'horarios' && annualTournament && (
+              <label className='block'>
+                <span className='mb-1.5 block text-[10px] font-black uppercase tracking-[0.14em] text-green-500'>Torneo</span>
+                <select value={annualSchedule ? 'annual' : 'regular'} onChange={(event) => setAnnualSchedule(event.target.value === 'annual')} className='w-full rounded-xl border border-green-400/20 bg-[#0a2816] px-3 py-3 text-sm text-white'>
+                  <option value='regular'>Torneo principal</option>
+                  <option value='annual'>{annualTournament.nombre}</option>
+                </select>
+              </label>
+            )}
             {acceptsCategory && (
               <label className='block'>
                 <span className='mb-1.5 block text-[10px] font-black uppercase tracking-[0.14em] text-green-500'>Categoría</span>

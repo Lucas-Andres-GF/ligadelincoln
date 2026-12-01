@@ -2,11 +2,13 @@
 import Layout from '../layouts/Layout.astro'
 import PartidosHoy from '../components/PartidosHoy.jsx'
 import TournamentTitle from '../components/TournamentTitle.jsx'
+import AnnualFixtureLink from '../components/AnnualFixtureLink.astro'
 ---
 
 <Layout>
   <h1 class='sr-only'>Liga De Lincoln: próximos partidos</h1>
   <TournamentTitle divisionLabel='Primera División' client:load hidden />
+  <AnnualFixtureLink />
 
   <section
     class='mb-6 overflow-hidden rounded-2xl border border-green-800/60 bg-[#0b2e1a]/95 shadow-[0_24px_60px_rgba(0,0,0,0.24)]'

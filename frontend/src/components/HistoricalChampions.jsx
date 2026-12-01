@@ -3,6 +3,7 @@ import { supabase, getEscudoPath } from '../utils/supabase'
 import { fetchDivisionChampions } from '../utils/divisionChampions'
 import { groupHistoricalChampions } from '../utils/historicalChampions'
 import { parseTorneoId } from '../utils/torneoSelection'
+import { ANNUAL_TOURNAMENT_PATH, ANNUAL_TOURNAMENT_SLUG } from '../config/annualTournament'
 
 function sortTorneos(torneos) {
   return [...torneos].sort((a, b) => {
@@ -38,7 +39,7 @@ export default function HistoricalChampions({ categoriaId }) {
       const [torneosResult, palmaresResult] = await Promise.all([
         supabase
           .from('torneos')
-          .select('id,nombre,temporada,activo')
+          .select('id,nombre,slug,temporada,activo')
           .order('temporada', { ascending: false })
           .order('id', { ascending: false }),
         fetchDivisionChampions({ categoriaId: normalizedCategoriaId })
@@ -122,7 +123,7 @@ export default function HistoricalChampions({ categoriaId }) {
           </div>
 
           <div className='divide-y divide-green-400/10'>
-            {torneos.map((torneo) => {
+            {torneos.filter((torneo) => category.id === 1 || torneo.slug !== ANNUAL_TOURNAMENT_SLUG).map((torneo) => {
               const championGroup = championsByKey.get(`${torneo.id}:${category.id}`)
               const champions = championGroup?.champions || []
               const isSharedChampionship = champions.length > 1
@@ -176,7 +177,7 @@ export default function HistoricalChampions({ categoriaId }) {
                   </div>
 
                   <a
-                    href={torneoHref(category.path, torneo.id)}
+                    href={torneo.slug === ANNUAL_TOURNAMENT_SLUG ? ANNUAL_TOURNAMENT_PATH : torneoHref(category.path, torneo.id)}
                     className='row-start-1 rounded-md border border-green-400/20 px-2 py-1 text-[9px] font-black uppercase tracking-wide text-green-300 transition hover:border-yellow-300/50 hover:text-yellow-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-yellow-300 sm:row-auto'
                     aria-label={`Ver ${torneo.nombre} de ${category.label}`}
                   >

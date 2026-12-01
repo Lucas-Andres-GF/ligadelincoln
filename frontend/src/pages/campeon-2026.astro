@@ -1,0 +1,12 @@
+---
+import Layout from '../layouts/Layout.astro'
+import AnnualTournament from '../components/AnnualTournament.jsx'
+---
+
+<Layout title='Campeón del Año 2026 · Liga de Lincoln' description='Fixture de ida y vuelta y posiciones del triangular Campeón del Año 2026 de Primera División.'>
+  <header class='mb-5 rounded-2xl border border-yellow-300/35 bg-[linear-gradient(115deg,#343715,#0b2e1a_74%)] p-5 sm:p-8'>
+    <p class='text-xs font-black uppercase tracking-[0.2em] text-yellow-200'>Primera División · Triangular</p>
+    <h1 class='mt-2 font-[var(--font-display)] text-3xl font-black uppercase leading-none text-green-50 sm:text-5xl'>Campeón del Año 2026</h1>
+  </header>
+  <AnnualTournament client:load />
+</Layout>

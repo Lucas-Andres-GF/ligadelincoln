@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { createClient } from '@supabase/supabase-js'
 import { ACTIVE_TORNEO_ID } from '../config/torneo'
+import { ANNUAL_TOURNAMENT_SLUG } from '../config/annualTournament'
 import { getSelectedTorneoId, parseTorneoId } from '../utils/torneoSelection'
 
 const supabaseUrl = import.meta.env.PUBLIC_SUPABASE_URL
@@ -71,7 +72,7 @@ export default function TournamentTitle({ divisionLabel = 'Primera División', h
       }
 
       const available = sortTorneos(
-        (data || []).filter((torneo) => parseTorneoId(torneo.id) !== null),
+        (data || []).filter((torneo) => torneo.slug !== ANNUAL_TOURNAMENT_SLUG && parseTorneoId(torneo.id) !== null),
       )
       setTorneos(available)
       setSelectedTorneoId(null)

@@ -1,3 +1,5 @@
+import { ANNUAL_TOURNAMENT_PATH } from '../config/annualTournament.js'
+
 const CANONICAL_TORNEO_ID = /^[1-9][0-9]*$/
 
 export function parseTorneoId(value) {
@@ -55,6 +57,7 @@ export function isCategoryPath(pathname) {
 function isExcludedPath(pathname) {
   return (
     pathname === '/' ||
+    pathname.replace(/\/$/, '') === ANNUAL_TOURNAMENT_PATH ||
     pathname === '/admin' ||
     pathname.startsWith('/admin/') ||
     pathname === '/login' ||

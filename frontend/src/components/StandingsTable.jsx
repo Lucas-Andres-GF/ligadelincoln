@@ -40,6 +40,7 @@ export default function StandingsTable({
   categoriaId = 1,
   showUltimos5 = true,
   torneoId = null,
+  rows = null,
 }) {
   const [standings, setStandings] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
@@ -49,6 +50,7 @@ export default function StandingsTable({
   useEffect(() => listenToTorneoChange(setSelectedTorneoId), []);
 
   useEffect(() => {
+    if (rows !== null) return;
     let cancelled = false;
 
     async function getStandingsData() {
@@ -87,9 +89,10 @@ export default function StandingsTable({
     return () => {
       cancelled = true;
     };
-  }, [categoriaId, selectedTorneoId]);
+  }, [categoriaId, selectedTorneoId, rows]);
 
-  if (parseTorneoId(selectedTorneoId) === null)
+  const visibleStandings = rows ?? standings;
+  if (rows === null && parseTorneoId(selectedTorneoId) === null)
     return (
       <div className='text-center py-8 text-yellow-200 text-xs uppercase tracking-widest' role='status'>
         Seleccioná un torneo válido para ver la tabla.
@@ -110,7 +113,7 @@ export default function StandingsTable({
       </div>
     );
 
-  if (!standings || standings.length === 0)
+  if (visibleStandings.length === 0)
     return (
       <div className='text-center py-8 text-green-700 text-xs uppercase tracking-widest'>
         No hay posiciones disponibles
@@ -132,18 +135,18 @@ export default function StandingsTable({
             <th className='px-2 py-2.5 text-center'>GF</th>
             <th className='px-2 py-2.5 text-center'>GC</th>
             <th className='px-2 py-2.5 text-center'>DIF</th>
-            {showUltimos5 && <th className='px-3 py-2.5 text-center'>Forma</th>}
+            {showUltimos5 && <th className='whitespace-nowrap px-3 py-2.5 text-center'>Últimos cinco</th>}
           </tr>
         </thead>
         <tbody className='divide-y divide-green-800/45'>
-          {standings.map((row, index) => (
+          {visibleStandings.map((row, index) => (
             <tr
               key={index}
               className={`group transition-colors hover:bg-green-400/[0.055] ${index === 0 ? 'bg-yellow-300/[0.035]' : ''}`}
             >
               <td className='px-3 py-2.5 font-bold text-green-100'>
                 <a
-                  href={withTorneoParam(`/club/${slugify(row.clubes?.nombre || "")}?categoria=${categoriaId}`, selectedTorneoId)}
+                  href={withTorneoParam(`/club/${slugify(row.clubes?.nombre || "")}?categoria=${categoriaId}`, rows === null ? selectedTorneoId : torneoId)}
                   className='flex items-center gap-2 transition-opacity hover:opacity-80'
                 >
                   <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-md font-[var(--font-display)] text-xs font-black ${index === 0 ? 'bg-yellow-300 text-[#082310]' : index < 3 ? 'bg-green-400/15 text-green-300' : 'bg-black/10 text-green-600'}`}>

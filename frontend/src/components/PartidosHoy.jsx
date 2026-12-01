@@ -9,6 +9,8 @@ import MatchScore from './MatchScore'
 import { useMatchClock } from '../hooks/useMatchClock'
 import LiveMatchBadge from './LiveMatchBadge'
 import MatchRoundBadge from './MatchRoundBadge'
+import { ANNUAL_TOURNAMENT_PATH, ANNUAL_TOURNAMENT_SLUG } from '../config/annualTournament'
+import { ACTIVE_TORNEO_ID } from '../config/torneo'
 
 const supabaseUrl = import.meta.env.PUBLIC_SUPABASE_URL
 const supabaseKey = import.meta.env.PUBLIC_SUPABASE_ANON_KEY
@@ -136,10 +138,23 @@ export default function PartidosHoy() {
     getSelectedTorneoId(null),
   )
   const now = useMatchClock()
+  const [annualId, setAnnualId] = useState(null)
+  const agendaTournamentIds = annualId && selectedTorneoId === ACTIVE_TORNEO_ID
+    ? [selectedTorneoId, annualId] : [selectedTorneoId]
   const liveMatchesRef = useRef(false)
   liveMatchesRef.current = matches.some((match) => isMatchLive(match, now))
 
   useEffect(() => listenToTorneoChange(setSelectedTorneoId), [])
+
+  useEffect(() => {
+    let cancelled = false
+    async function loadAnnual() {
+      const { data } = await supabase.from('torneos').select('id').eq('slug', ANNUAL_TOURNAMENT_SLUG).maybeSingle()
+      if (!cancelled) setAnnualId(parseTorneoId(data?.id))
+    }
+    void loadAnnual()
+    return () => { cancelled = true }
+  }, [])
 
   useEffect(() => {
     let cancelled = false
@@ -159,8 +174,9 @@ export default function PartidosHoy() {
       const { data: allPartidos, error: datesError } = await supabase
         .from('partidos')
         .select('dia')
-        .eq('torneo_id', scopedTorneoId)
+        .in('torneo_id', agendaTournamentIds)
         .not('dia', 'is', null)
+        .not('visitante_id', 'is', null)
 
       if (cancelled) return
       if (datesError) {
@@ -215,7 +231,7 @@ export default function PartidosHoy() {
     return () => {
       cancelled = true
     }
-  }, [selectedTorneoId])
+  }, [selectedTorneoId, annualId])
 
   useEffect(() => {
     const scopedTorneoId = parseTorneoId(selectedTorneoId)
@@ -243,6 +259,7 @@ export default function PartidosHoy() {
           goles_visitante,
           estado,
           categoria_id,
+          torneo_id,
           local_id,
           visitante_id,
           local:local_id ( nombre ),
@@ -250,7 +267,7 @@ export default function PartidosHoy() {
         `)
         .gte('dia', queryDate)
         .lte('dia', queryDate)
-        .eq('torneo_id', scopedTorneoId)
+        .in('torneo_id', agendaTournamentIds)
         .not('visitante_id', 'is', null)
         .order('categoria_id', { ascending: false })
 
@@ -304,7 +321,7 @@ export default function PartidosHoy() {
       cancelled = true
       window.clearInterval(refreshInterval)
     }
-  }, [selectedDate, selectedTorneoId])
+  }, [selectedDate, selectedTorneoId, annualId])
 
   const getPreviousMatchDate = () => {
     if (!selectedDate || datesWithMatches.length === 0) return null
@@ -404,10 +421,9 @@ export default function PartidosHoy() {
 
   const groupedByCategory = {}
   for (const match of matches) {
-    if (!groupedByCategory[match.categoria_id]) {
-      groupedByCategory[match.categoria_id] = []
-    }
-    groupedByCategory[match.categoria_id].push(match)
+    const group = match.torneo_id === annualId ? 'annual' : match.categoria_id
+    if (!groupedByCategory[group]) groupedByCategory[group] = []
+    groupedByCategory[group].push(match)
   }
 
   return (
@@ -455,13 +471,13 @@ export default function PartidosHoy() {
       ) : (
         <div className='space-y-3'>
           {Object.keys(groupedByCategory)
-            .sort((a, b) => b - a)
+            .sort((a, b) => a === 'annual' ? -1 : b === 'annual' ? 1 : b - a)
             .map((categoriaId) => (
               <section key={categoriaId} className='overflow-hidden rounded-xl border border-green-800/60 bg-green-950/20'>
                 <div className='flex items-center justify-between border-b border-green-800/50 bg-[#092716] px-3 py-2.5 text-[10px] font-bold uppercase tracking-wider text-green-600 sm:px-4'>
-                  <span className='font-[var(--font-display)] text-sm font-black tracking-[0.08em] text-green-100'>{CATEGORIAS[categoriaId]}</span>
+                  <span className='font-[var(--font-display)] text-sm font-black tracking-[0.08em] text-green-100'>{categoriaId === 'annual' ? 'Campeón del Año 2026' : CATEGORIAS[categoriaId]}</span>
                   <a
-                    href={withTorneoParam(CATEGORIAS_ROUTES[categoriaId], selectedTorneoId)}
+                    href={categoriaId === 'annual' ? ANNUAL_TOURNAMENT_PATH : withTorneoParam(CATEGORIAS_ROUTES[categoriaId], selectedTorneoId)}
                     className='rounded-full border border-green-400/15 px-2.5 py-1 text-[8px] font-extrabold tracking-[0.14em] text-green-500 transition hover:border-yellow-300/40 hover:text-yellow-300'
                   >
                     Ver más
