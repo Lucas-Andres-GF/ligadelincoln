@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { createClient } from '@supabase/supabase-js'
 import { ACTIVE_TORNEO_ID } from '../config/torneo'
-import { ANNUAL_LINEUPS_PENDING, ANNUAL_TOURNAMENT_SLUG } from '../config/annualTournament'
+import { ANNUAL_TOURNAMENT_SLUG } from '../config/annualTournament'
 import AdminScraperSchedules from './AdminScraperSchedules'
 import AdminPendingMatches from './AdminPendingMatches'
 
@@ -115,7 +115,6 @@ export default function AdminScrapers({ supabaseUrl, supabaseKey }) {
   const acceptsCategory = scraper === 'resultados' || scraper === 'resultados_alineaciones'
   const canSelectTournament = scraper === 'horarios' || acceptsCategory || needsFecha
   const isAnnual = canSelectTournament && annualSelected && Boolean(annualTournament)
-  const awaitingSource = isAnnual && needsFecha
   const activeJob = jobs.find((job) => ['queued', 'running'].includes(job.status))
   const requiredWorkerVersion = OPERATIONS.find((operation) => operation.id === scraper)?.workerVersion
   const workerNeedsUpdate = requiredWorkerVersion && Number(worker?.version || 0) < requiredWorkerVersion
@@ -180,10 +179,6 @@ export default function AdminScrapers({ supabaseUrl, supabaseKey }) {
     setError('')
     setNotice('')
 
-    if (awaitingSource) {
-      setError(ANNUAL_LINEUPS_PENDING)
-      return
-    }
     if (workerNeedsUpdate) {
       setError('Mint tiene que reportar la versión nueva para ejecutar esta consulta.')
       return
@@ -209,7 +204,7 @@ export default function AdminScrapers({ supabaseUrl, supabaseKey }) {
       scraper,
       mode,
       torneo_id: isAnnual ? annualTournament.id : ACTIVE_TORNEO_ID,
-      categoria: isAnnual && scraper === 'resultados' ? 'primera' : acceptsCategory && categoria ? categoria : null,
+      categoria: acceptsCategory ? (isAnnual ? 'primera' : categoria || null) : null,
       fecha: needsFecha ? Number(fecha) : null,
     }
 
@@ -288,7 +283,6 @@ export default function AdminScrapers({ supabaseUrl, supabaseKey }) {
                 </select>
               </label>
             )}
-            {awaitingSource && <p role='status' className='self-center text-sm text-yellow-200'>{ANNUAL_LINEUPS_PENDING}</p>}
             {acceptsCategory && !isAnnual && (
               <label className='block'>
                 <span className='mb-1.5 block text-[10px] font-black uppercase tracking-[0.14em] text-green-500'>Categoría</span>
@@ -297,10 +291,10 @@ export default function AdminScrapers({ supabaseUrl, supabaseKey }) {
                 </select>
               </label>
             )}
-            {needsFecha && !awaitingSource && (
+            {needsFecha && (
               <label className='block'>
                 <span className='mb-1.5 block text-[10px] font-black uppercase tracking-[0.14em] text-green-500'>Número de fecha</span>
-                <input type='number' min='1' inputMode='numeric' value={fecha} onChange={(event) => setFecha(event.target.value)} placeholder='Ej. 4' className='w-full rounded-xl border border-green-400/20 bg-[#0a2816] px-3 py-3 text-sm text-white outline-none placeholder:text-green-900 focus:border-green-300/60' />
+                <input type='number' min='1' max={isAnnual ? 6 : undefined} inputMode='numeric' value={fecha} onChange={(event) => setFecha(event.target.value)} placeholder='Ej. 4' className='w-full rounded-xl border border-green-400/20 bg-[#0a2816] px-3 py-3 text-sm text-white outline-none placeholder:text-green-900 focus:border-green-300/60' />
               </label>
             )}
           </div>
@@ -331,7 +325,7 @@ export default function AdminScrapers({ supabaseUrl, supabaseKey }) {
 
           <button
             type='submit'
-            disabled={awaitingSource || submitting || loading || Boolean(activeJob) || Boolean(workerNeedsUpdate) || (mode === 'execute' && confirmation !== 'ESCRIBIR')}
+            disabled={submitting || loading || Boolean(activeJob) || Boolean(workerNeedsUpdate) || (mode === 'execute' && confirmation !== 'ESCRIBIR')}
             className={`mt-5 w-full rounded-xl px-4 py-3.5 font-[var(--font-display)] text-base font-black uppercase tracking-[0.08em] transition enabled:hover:-translate-y-0.5 disabled:opacity-35 ${mode === 'execute' ? 'bg-yellow-300 text-[#1d1904] enabled:hover:bg-yellow-200' : 'bg-green-300 text-[#06200e] enabled:hover:bg-green-200'}`}
           >
             {submitting ? 'Enviando…' : workerNeedsUpdate ? 'Esperando actualización de Mint' : activeJob ? `Trabajo #${activeJob.id} activo` : mode === 'execute' ? 'Enviar ejecución a Mint' : 'Enviar previsualización'}

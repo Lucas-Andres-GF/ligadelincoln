@@ -20,13 +20,6 @@ Environment = Mapping[str, str]
 TournamentIdInput = Union[int, str]
 
 
-def require_lineup_source(tournament_id: int) -> None:
-    if tournament_id == ANNUAL_TOURNAMENT_ID:
-        raise ValueError(
-            "Torneo 4: falta verificar la fuente oficial de alineaciones del triangular."
-        )
-
-
 def argentina_today() -> str:
     return datetime.now(timezone(timedelta(hours=-3))).date().isoformat()
 

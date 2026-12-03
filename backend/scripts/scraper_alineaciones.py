@@ -23,7 +23,7 @@ from operation_common import (
     add_operation_arguments,
     load_backend_environment,
     operation_context_from_args,
-    require_lineup_source,
+    ANNUAL_TOURNAMENT_ID,
     validate_positive_tournament_id,
 )
 
@@ -110,6 +110,7 @@ class FixtureRecord:
     visitor_id: Optional[int]
     round_id: int
     state: str
+    score: tuple[Optional[int], Optional[int]] = (None, None)
 
     @classmethod
     def from_mapping(cls, value: Mapping[str, Any]) -> "FixtureRecord":
@@ -121,6 +122,7 @@ class FixtureRecord:
             visitor_id=_optional_positive_int(value.get("visitante_id"), "fixture visitante_id"),
             round_id=_positive_int(value.get("fecha_id"), "fixture fecha_id"),
             state=_fixture_state(value.get("estado")),
+            score=(value.get("goles_local"), value.get("goles_visitante")),
         )
 
 
@@ -542,10 +544,25 @@ def _parse_match_block(
     )
 
 
-def parse_lineups_html(html: str) -> list[OfficialMatch]:
+def parse_lineups_html(
+    html: str, *, annual: bool = False, selected_round: Optional[int] = None,
+) -> list[OfficialMatch]:
     """Parse the one supported official Primera lineup table."""
     soup = BeautifulSoup(html, "html.parser")
-    round_id = _parse_round(soup.get_text(" ", strip=True))
+    text = soup.get_text(" ", strip=True)
+    is_annual_source = re.search(r"\b(?:TRIANGULAR|CAMPEON (?:DEL ANO|ANUAL))\b", identity_text(text))
+    if annual and not is_annual_source:
+        raise LineupNotPublished("La página todavía no identifica las alineaciones del triangular.")
+    if is_annual_source and not annual:
+        raise LineupNotPublished("La publicación actual corresponde al triangular.")
+    try:
+        round_id = _parse_round(text)
+    except LineupParseError:
+        if not annual or selected_round is None:
+            raise
+        round_id = selected_round
+    if annual and selected_round is not None and round_id != selected_round:
+        raise LineupNotPublished(f"La página publica la jornada {round_id}; se pidió la {selected_round}.")
     candidate_tables: list[tuple[Tag, list[tuple[int, Sequence[Tag]]], list[int]]] = []
     for table in soup.find_all("table"):
         if table.find("table"):
@@ -572,6 +589,8 @@ def parse_lineups_html(html: str) -> list[OfficialMatch]:
         )
 
     _, rows, starts = candidate_tables[0]
+    if annual and len(starts) != 1:
+        raise LineupParseError("Se esperaba un solo cruce en la jornada del triangular.")
     class_styles = _style_classes(soup)
     matches: list[OfficialMatch] = []
     for position, start in enumerate(starts):
@@ -634,7 +653,7 @@ def read_fixture_inventory(
     category_id = validate_positive_tournament_id(category_id, source="category ID")
     response = (
         client.table("partidos")
-        .select("id,torneo_id,categoria_id,local_id,visitante_id,fecha_id,estado")
+        .select("id,torneo_id,categoria_id,local_id,visitante_id,fecha_id,estado,goles_local,goles_visitante")
         .eq("torneo_id", tournament_id)
         .eq("categoria_id", category_id)
         .eq("fecha_id", round_id)
@@ -939,10 +958,12 @@ def main(
     try:
         load_backend_environment()
         context = operation_context_from_args(args)
-        require_lineup_source(context.tournament_id)
+        annual = context.tournament_id == ANNUAL_TOURNAMENT_ID
+        if annual and args.fecha is not None and args.fecha > 6:
+            raise ValueError("El triangular tiene seis jornadas.")
         html = (source_loader or load_lineup_source)(args.source, args.timeout)
         try:
-            matches = parse_lineups_html(html)
+            matches = parse_lineups_html(html, annual=annual, selected_round=args.fecha)
         except LineupNotPublished as exc:
             print(f"No alineaciones publicadas: {exc}", file=output)
             return 0
@@ -967,6 +988,13 @@ def main(
             fecha,
             category_id,
         )
+        if annual and plan.valid:
+            entry = plan.entries[0]
+            fixture = next(fixture for fixture in fixtures if fixture.id == entry.fixture_id)
+            lineup_score = (entry.match.final_local_goals, entry.match.final_visitor_goals)
+            if context.execute and (fixture.state != "jugado" or fixture.score != lineup_score):
+                print("Alineaciones pendientes: el marcador todavía no coincide con el resultado cargado.", file=output)
+                return 0
         print(render_report(context, plan), file=output)
         if not plan.valid:
             return 1

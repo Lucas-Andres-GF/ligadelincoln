@@ -1,7 +1,6 @@
 export const ANNUAL_TOURNAMENT_SLUG = 'campeon-del-ano-2026'
 export const ANNUAL_TOURNAMENT_ID = 4
 export const ANNUAL_TOURNAMENT_PATH = '/campeon-2026'
-export const ANNUAL_LINEUPS_PENDING = 'Falta verificar la fuente oficial de alineaciones del triangular. Para cargar marcadores, elegí Resultados.'
 
 export const ANNUAL_CLUBS = {
   6: 'Dep. Arenaza',

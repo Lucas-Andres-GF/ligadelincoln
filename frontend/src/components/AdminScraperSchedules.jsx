@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { ACTIVE_TORNEO_ID } from '../config/torneo'
-import { ANNUAL_LINEUPS_PENDING, ANNUAL_TOURNAMENT_ID } from '../config/annualTournament'
+import { ANNUAL_TOURNAMENT_ID } from '../config/annualTournament'
 
 const week = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo']
 const frequencies = [5, 10, 15, 20, 30, 60]
@@ -51,7 +51,6 @@ export default function AdminScraperSchedules({ supabase, operations, categories
   const tournamentId = tournament === 'annual'
     ? annualTournament?.id : tournament === 'custom' ? Number(customId) : ACTIVE_TORNEO_ID
   const isAnnual = tournamentId === ANNUAL_TOURNAMENT_ID
-  const awaitingSource = isAnnual && scraper !== 'resultados'
   const [kind, setKind] = useState('date')
   const [start, setStart] = useState('19:00')
   const [end, setEnd] = useState('23:00')
@@ -79,10 +78,6 @@ export default function AdminScraperSchedules({ supabase, operations, categories
     const form = event.currentTarget
     const fields = new FormData(form)
     setActionError('')
-    if (awaitingSource) {
-      setActionError(ANNUAL_LINEUPS_PENDING)
-      return
-    }
     if (!Number.isSafeInteger(tournamentId) || tournamentId <= 0) {
       setActionError('Seleccioná un torneo válido.')
       return
@@ -95,7 +90,7 @@ export default function AdminScraperSchedules({ supabase, operations, categories
       scraper,
       torneo_id: tournamentId,
       fecha: fields.has('fecha') ? Number(fields.get('fecha')) : null,
-      categoria: isAnnual ? 'primera' : fields.get('categoria') || null,
+      categoria: scraper === 'alineaciones' ? null : isAnnual ? 'primera' : fields.get('categoria') || null,
       weekday: kind === 'weekly' ? Number(fields.get('weekday')) : null,
       run_date: kind === 'date' ? fields.get('run_date') : null,
       start_time: fields.get('start_time'),
@@ -114,10 +109,6 @@ export default function AdminScraperSchedules({ supabase, operations, categories
   }
 
   async function toggle(item) {
-    if (!item.enabled && item.torneo_id === ANNUAL_TOURNAMENT_ID && item.scraper !== 'resultados') {
-      setActionError(ANNUAL_LINEUPS_PENDING)
-      return
-    }
     setBusy(true)
     setActionError('')
     const { error } = await supabase.from('scraper_schedules')
@@ -170,7 +161,6 @@ export default function AdminScraperSchedules({ supabase, operations, categories
               <input className={inputClass} type='number' min='1' required value={customId} onChange={(e) => setCustomId(e.target.value)} />
             </Field>
           )}
-          {awaitingSource && <p role='status' className='self-center text-xs text-yellow-200'>{ANNUAL_LINEUPS_PENDING}</p>}
           {!isAnnual && scraper !== 'alineaciones' && (
             <Field label='Categoría para resultados'>
               <select className={inputClass} name='categoria'>{categories.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>
@@ -178,7 +168,7 @@ export default function AdminScraperSchedules({ supabase, operations, categories
           )}
           {scraper !== 'resultados' && (
             <Field label='Número de jornada para alineaciones'>
-              <input className={inputClass} type='number' name='fecha' min='1' required />
+              <input className={inputClass} type='number' name='fecha' min='1' max={isAnnual ? 6 : undefined} required />
             </Field>
           )}
           <Field label='Repetición'>
@@ -202,7 +192,7 @@ export default function AdminScraperSchedules({ supabase, operations, categories
           <Field label='Confirmación'>
             <input className={inputClass} name='confirm' autoComplete='off' placeholder='Escribí ESCRIBIR' required />
           </Field>
-          <button type='submit' disabled={awaitingSource} className='self-end rounded-lg bg-green-300 px-4 py-2 text-sm font-bold text-green-950 enabled:hover:bg-green-200 disabled:opacity-50'>Guardar programación</button>
+          <button type='submit' className='self-end rounded-lg bg-green-300 px-4 py-2 text-sm font-bold text-green-950 enabled:hover:bg-green-200 disabled:opacity-50'>Guardar programación</button>
         </fieldset>
       </form>
       {actionError && <p role='alert' className='mt-3 text-sm text-red-200'>{actionError}</p>}

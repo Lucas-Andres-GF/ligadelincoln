@@ -143,6 +143,23 @@ class FakeClient:
 
 
 class LineupParsingTests(unittest.TestCase):
+    def test_annual_lineup_accepts_one_match_and_uses_the_selected_round_when_omitted(self):
+        html = single_match_html().replace("PRIMERA - FECHA: OCTAVA", "TRIANGULAR CAMPEÓN DEL AÑO 2026")
+        matches = lineups.parse_lineups_html(html, annual=True, selected_round=1)
+        self.assertEqual(len(matches), 1)
+        self.assertEqual(matches[0].round_id, 1)
+        self.assertEqual((matches[0].final_local_goals, matches[0].final_visitor_goals), (0, 0))
+
+    def test_annual_and_regular_publications_are_kept_separate(self):
+        regular = single_match_html()
+        annual = regular.replace("PRIMERA - FECHA: OCTAVA", "TRIANGULAR - SEGUNDA FECHA")
+        with self.assertRaises(lineups.LineupNotPublished):
+            lineups.parse_lineups_html(regular, annual=True, selected_round=1)
+        with self.assertRaises(lineups.LineupNotPublished):
+            lineups.parse_lineups_html(annual)
+        with self.assertRaises(lineups.LineupNotPublished):
+            lineups.parse_lineups_html(annual, annual=True, selected_round=1)
+
     def test_detects_utf8_round_when_the_server_declares_latin1(self) -> None:
         html = FIXTURE_PATH.read_text(encoding="utf-8").replace(
             "PRIMERA - FECHA: OCTAVA", "ALINEACIONES DE LOS EQUIPOS - DÉCIMA FECHA"
@@ -562,7 +579,7 @@ class InventorySafetyTests(unittest.TestCase):
         self.assertEqual(client.limit, lineups.FIXTURE_INVENTORY_LIMIT)
         self.assertEqual(
             client.selected_columns,
-            "id,torneo_id,categoria_id,local_id,visitante_id,fecha_id,estado",
+            "id,torneo_id,categoria_id,local_id,visitante_id,fecha_id,estado,goles_local,goles_visitante",
         )
         self.assertEqual([fixture.state for fixture in fixtures], ["jugado", "jugado"])
 
@@ -651,6 +668,22 @@ class ExecutionSafetyTests(unittest.TestCase):
             self.assertIn(("torneo_id", 2), filters)
             self.assertEqual(sum(column == "id" for column, _ in filters), 1)
             self.assertTrue({"goles_local", "goles_visitante", "estado"}.isdisjoint(values))
+
+    def test_annual_execute_waits_for_the_matching_official_score(self):
+        html = single_match_html().replace("PRIMERA - FECHA: OCTAVA", "TRIANGULAR CAMPEÓN DEL AÑO 2026")
+        fixture = dict(INVENTORY[0], torneo_id=4, fecha_id=1, goles_local=1, goles_visitante=0)
+        for home_goals, should_replace in ((1, False), (0, True)):
+            with self.subTest(home_goals=home_goals):
+                client = FakeClient(inventory=[dict(fixture, goles_local=home_goals)])
+                output = io.StringIO()
+                exit_code = lineups.main(
+                    ["--torneo-id", "4", "--fecha", "1", "--execute"],
+                    client_factory=lambda: client,
+                    source_loader=lambda source, timeout: html,
+                    stdout=output,
+                )
+                self.assertEqual(exit_code, 0, output.getvalue())
+                self.assertEqual(bool(client.mutations), should_replace)
 
     def test_execute_failure_is_visible_and_returns_nonzero(self) -> None:
         direct = FakeClient(write_error=RuntimeError("database write failed"))
