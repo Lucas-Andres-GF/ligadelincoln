@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { createClient } from '@supabase/supabase-js'
 import { ACTIVE_TORNEO_ID } from '../config/torneo'
-import { ANNUAL_TOURNAMENT_SLUG } from '../config/annualTournament'
+import { ANNUAL_LINEUPS_PENDING, ANNUAL_TOURNAMENT_SLUG } from '../config/annualTournament'
 import AdminScraperSchedules from './AdminScraperSchedules'
 import AdminPendingMatches from './AdminPendingMatches'
 
@@ -98,7 +98,7 @@ export default function AdminScrapers({ supabaseUrl, supabaseKey }) {
   const supabase = useMemo(() => createClient(supabaseUrl, supabaseKey), [supabaseUrl, supabaseKey])
   const [scraper, setScraper] = useState('horarios')
   const [annualTournament, setAnnualTournament] = useState(null)
-  const [annualSchedule, setAnnualSchedule] = useState(false)
+  const [annualSelected, setAnnualSelected] = useState(false)
   const [mode, setMode] = useState('preview')
   const [categoria, setCategoria] = useState('')
   const [fecha, setFecha] = useState('')
@@ -113,6 +113,9 @@ export default function AdminScrapers({ supabaseUrl, supabaseKey }) {
 
   const needsFecha = scraper === 'alineaciones' || scraper === 'resultados_alineaciones'
   const acceptsCategory = scraper === 'resultados' || scraper === 'resultados_alineaciones'
+  const canSelectTournament = scraper === 'horarios' || acceptsCategory || needsFecha
+  const isAnnual = canSelectTournament && annualSelected && Boolean(annualTournament)
+  const awaitingSource = isAnnual && needsFecha
   const activeJob = jobs.find((job) => ['queued', 'running'].includes(job.status))
   const requiredWorkerVersion = OPERATIONS.find((operation) => operation.id === scraper)?.workerVersion
   const workerNeedsUpdate = requiredWorkerVersion && Number(worker?.version || 0) < requiredWorkerVersion
@@ -170,13 +173,17 @@ export default function AdminScrapers({ supabaseUrl, supabaseKey }) {
     setNotice('')
     if (!acceptsCategory) setCategoria('')
     if (!needsFecha) setFecha('')
-  }, [scraper, mode, acceptsCategory, needsFecha])
+  }, [scraper, mode, acceptsCategory, needsFecha, isAnnual])
 
   async function submitJob(event) {
     event.preventDefault()
     setError('')
     setNotice('')
 
+    if (awaitingSource) {
+      setError(ANNUAL_LINEUPS_PENDING)
+      return
+    }
     if (workerNeedsUpdate) {
       setError('Mint tiene que reportar la versión nueva para ejecutar esta consulta.')
       return
@@ -201,8 +208,8 @@ export default function AdminScrapers({ supabaseUrl, supabaseKey }) {
     const payload = {
       scraper,
       mode,
-      torneo_id: scraper === 'horarios' && annualSchedule && annualTournament ? annualTournament.id : ACTIVE_TORNEO_ID,
-      categoria: acceptsCategory && categoria ? categoria : null,
+      torneo_id: isAnnual ? annualTournament.id : ACTIVE_TORNEO_ID,
+      categoria: isAnnual && scraper === 'resultados' ? 'primera' : acceptsCategory && categoria ? categoria : null,
       fecha: needsFecha ? Number(fecha) : null,
     }
 
@@ -272,16 +279,17 @@ export default function AdminScrapers({ supabaseUrl, supabaseKey }) {
           </div>
 
           <div className='mt-5 grid gap-4 sm:grid-cols-2'>
-            {scraper === 'horarios' && annualTournament && (
+            {canSelectTournament && annualTournament && (
               <label className='block'>
                 <span className='mb-1.5 block text-[10px] font-black uppercase tracking-[0.14em] text-green-500'>Torneo</span>
-                <select value={annualSchedule ? 'annual' : 'regular'} onChange={(event) => setAnnualSchedule(event.target.value === 'annual')} className='w-full rounded-xl border border-green-400/20 bg-[#0a2816] px-3 py-3 text-sm text-white'>
+                <select value={isAnnual ? 'annual' : 'regular'} onChange={(event) => setAnnualSelected(event.target.value === 'annual')} className='w-full rounded-xl border border-green-400/20 bg-[#0a2816] px-3 py-3 text-sm text-white'>
                   <option value='regular'>Torneo principal</option>
                   <option value='annual'>{annualTournament.nombre}</option>
                 </select>
               </label>
             )}
-            {acceptsCategory && (
+            {awaitingSource && <p role='status' className='self-center text-sm text-yellow-200'>{ANNUAL_LINEUPS_PENDING}</p>}
+            {acceptsCategory && !isAnnual && (
               <label className='block'>
                 <span className='mb-1.5 block text-[10px] font-black uppercase tracking-[0.14em] text-green-500'>Categoría</span>
                 <select value={categoria} onChange={(event) => setCategoria(event.target.value)} className='w-full rounded-xl border border-green-400/20 bg-[#0a2816] px-3 py-3 text-sm text-white outline-none focus:border-green-300/60'>
@@ -289,7 +297,7 @@ export default function AdminScrapers({ supabaseUrl, supabaseKey }) {
                 </select>
               </label>
             )}
-            {needsFecha && (
+            {needsFecha && !awaitingSource && (
               <label className='block'>
                 <span className='mb-1.5 block text-[10px] font-black uppercase tracking-[0.14em] text-green-500'>Número de fecha</span>
                 <input type='number' min='1' inputMode='numeric' value={fecha} onChange={(event) => setFecha(event.target.value)} placeholder='Ej. 4' className='w-full rounded-xl border border-green-400/20 bg-[#0a2816] px-3 py-3 text-sm text-white outline-none placeholder:text-green-900 focus:border-green-300/60' />
@@ -323,7 +331,7 @@ export default function AdminScrapers({ supabaseUrl, supabaseKey }) {
 
           <button
             type='submit'
-            disabled={submitting || loading || Boolean(activeJob) || Boolean(workerNeedsUpdate) || (mode === 'execute' && confirmation !== 'ESCRIBIR')}
+            disabled={awaitingSource || submitting || loading || Boolean(activeJob) || Boolean(workerNeedsUpdate) || (mode === 'execute' && confirmation !== 'ESCRIBIR')}
             className={`mt-5 w-full rounded-xl px-4 py-3.5 font-[var(--font-display)] text-base font-black uppercase tracking-[0.08em] transition enabled:hover:-translate-y-0.5 disabled:opacity-35 ${mode === 'execute' ? 'bg-yellow-300 text-[#1d1904] enabled:hover:bg-yellow-200' : 'bg-green-300 text-[#06200e] enabled:hover:bg-green-200'}`}
           >
             {submitting ? 'Enviando…' : workerNeedsUpdate ? 'Esperando actualización de Mint' : activeJob ? `Trabajo #${activeJob.id} activo` : mode === 'execute' ? 'Enviar ejecución a Mint' : 'Enviar previsualización'}
@@ -338,7 +346,7 @@ export default function AdminScrapers({ supabaseUrl, supabaseKey }) {
       )}
 
       <AdminPendingMatches supabase={supabase} lastExecution={jobs.find((job) => job.finished_at)?.finished_at} />
-      <AdminScraperSchedules supabase={supabase} operations={OPERATIONS} categories={CATEGORIES} formatDateTime={formatDateTime} statuses={STATUS_META} />
+      <AdminScraperSchedules supabase={supabase} operations={OPERATIONS} categories={CATEGORIES} formatDateTime={formatDateTime} statuses={STATUS_META} annualTournament={annualTournament} />
 
       <div className='border-t border-green-400/15 bg-black/10 px-4 py-5 sm:px-6'>
         <div className='mb-3 flex items-center justify-between'>

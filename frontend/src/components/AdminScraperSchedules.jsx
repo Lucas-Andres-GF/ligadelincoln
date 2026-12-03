@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { ACTIVE_TORNEO_ID } from '../config/torneo'
+import { ANNUAL_LINEUPS_PENDING, ANNUAL_TOURNAMENT_ID } from '../config/annualTournament'
 
 const week = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo']
 const frequencies = [5, 10, 15, 20, 30, 60]
@@ -39,12 +40,18 @@ function Field({ label, children }) {
   )
 }
 
-export default function AdminScraperSchedules({ supabase, operations, categories, formatDateTime, statuses }) {
+export default function AdminScraperSchedules({ supabase, operations, categories, formatDateTime, statuses, annualTournament }) {
   const [items, setItems] = useState(null)
   const [loadError, setLoadError] = useState('')
   const [actionError, setActionError] = useState('')
   const [busy, setBusy] = useState(false)
   const [scraper, setScraper] = useState('resultados')
+  const [tournament, setTournament] = useState('regular')
+  const [customId, setCustomId] = useState('')
+  const tournamentId = tournament === 'annual'
+    ? annualTournament?.id : tournament === 'custom' ? Number(customId) : ACTIVE_TORNEO_ID
+  const isAnnual = tournamentId === ANNUAL_TOURNAMENT_ID
+  const awaitingSource = isAnnual && scraper !== 'resultados'
   const [kind, setKind] = useState('date')
   const [start, setStart] = useState('19:00')
   const [end, setEnd] = useState('23:00')
@@ -72,15 +79,23 @@ export default function AdminScraperSchedules({ supabase, operations, categories
     const form = event.currentTarget
     const fields = new FormData(form)
     setActionError('')
+    if (awaitingSource) {
+      setActionError(ANNUAL_LINEUPS_PENDING)
+      return
+    }
+    if (!Number.isSafeInteger(tournamentId) || tournamentId <= 0) {
+      setActionError('Seleccioná un torneo válido.')
+      return
+    }
     if (fields.get('confirm') !== 'ESCRIBIR') {
       setActionError('Para guardar una programación, escribí ESCRIBIR.')
       return
     }
     const payload = {
       scraper,
-      torneo_id: Number(fields.get('torneo_id')),
+      torneo_id: tournamentId,
       fecha: fields.has('fecha') ? Number(fields.get('fecha')) : null,
-      categoria: fields.get('categoria') || null,
+      categoria: isAnnual ? 'primera' : fields.get('categoria') || null,
       weekday: kind === 'weekly' ? Number(fields.get('weekday')) : null,
       run_date: kind === 'date' ? fields.get('run_date') : null,
       start_time: fields.get('start_time'),
@@ -99,6 +114,10 @@ export default function AdminScraperSchedules({ supabase, operations, categories
   }
 
   async function toggle(item) {
+    if (!item.enabled && item.torneo_id === ANNUAL_TOURNAMENT_ID && item.scraper !== 'resultados') {
+      setActionError(ANNUAL_LINEUPS_PENDING)
+      return
+    }
     setBusy(true)
     setActionError('')
     const { error } = await supabase.from('scraper_schedules')
@@ -139,10 +158,20 @@ export default function AdminScraperSchedules({ supabase, operations, categories
               {operations.filter((op) => !op.manualOnly).map((op) => <option key={op.id} value={op.id}>{op.title}</option>)}
             </select>
           </Field>
-          <Field label='ID de torneo'>
-            <input className={inputClass} type='number' name='torneo_id' min='1' required defaultValue={ACTIVE_TORNEO_ID ?? ''} />
+          <Field label='Torneo'>
+            <select className={inputClass} value={tournament} onChange={(e) => setTournament(e.target.value)}>
+              <option value='regular'>Torneo principal{ACTIVE_TORNEO_ID && ` (ID ${ACTIVE_TORNEO_ID})`}</option>
+              {annualTournament && <option value='annual'>{annualTournament.nombre} (ID {annualTournament.id})</option>}
+              <option value='custom'>Otro ID de torneo</option>
+            </select>
           </Field>
-          {scraper !== 'alineaciones' && (
+          {tournament === 'custom' && (
+            <Field label='ID de torneo'>
+              <input className={inputClass} type='number' min='1' required value={customId} onChange={(e) => setCustomId(e.target.value)} />
+            </Field>
+          )}
+          {awaitingSource && <p role='status' className='self-center text-xs text-yellow-200'>{ANNUAL_LINEUPS_PENDING}</p>}
+          {!isAnnual && scraper !== 'alineaciones' && (
             <Field label='Categoría para resultados'>
               <select className={inputClass} name='categoria'>{categories.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>
             </Field>
@@ -173,7 +202,7 @@ export default function AdminScraperSchedules({ supabase, operations, categories
           <Field label='Confirmación'>
             <input className={inputClass} name='confirm' autoComplete='off' placeholder='Escribí ESCRIBIR' required />
           </Field>
-          <button type='submit' className='self-end rounded-lg bg-green-300 px-4 py-2 text-sm font-bold text-green-950 enabled:hover:bg-green-200 disabled:opacity-50'>Guardar programación</button>
+          <button type='submit' disabled={awaitingSource} className='self-end rounded-lg bg-green-300 px-4 py-2 text-sm font-bold text-green-950 enabled:hover:bg-green-200 disabled:opacity-50'>Guardar programación</button>
         </fieldset>
       </form>
       {actionError && <p role='alert' className='mt-3 text-sm text-red-200'>{actionError}</p>}

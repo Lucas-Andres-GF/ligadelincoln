@@ -14,9 +14,17 @@ from dotenv import load_dotenv
 
 ACTIVE_TOURNAMENT_ENV = "ACTIVE_TORNEO_ID"
 A_REPROGRAMAR = "A reprogramar"
+ANNUAL_TOURNAMENT_ID = 4
 DEFAULT_ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
 Environment = Mapping[str, str]
 TournamentIdInput = Union[int, str]
+
+
+def require_lineup_source(tournament_id: int) -> None:
+    if tournament_id == ANNUAL_TOURNAMENT_ID:
+        raise ValueError(
+            "Torneo 4: falta verificar la fuente oficial de alineaciones del triangular."
+        )
 
 
 def argentina_today() -> str:

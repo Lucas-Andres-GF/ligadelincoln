@@ -157,6 +157,47 @@ class FakeClient:
 
 
 class ResultParsingTests(unittest.TestCase):
+    def test_annual_uses_all_six_rounds_and_distinguishes_a_goalless_draw(self):
+        rounds = [
+            ("SAN MARTIN", "DEP GRAL PINTO", "", ""),
+            ("DEP ARENAZA", "SAN MARTIN", "", ""),
+            ("DEP GRAL PINTO", "DEP ARENAZA", "", ""),
+            ("DEP GRAL PINTO", "SAN MARTIN", "", ""),
+            ("SAN MARTIN", "DEP ARENAZA", "", ""),
+            ("DEP ARENAZA", "DEP GRAL PINTO", "0", "0"),
+        ]
+        headers = "<tr><td>Local</td><td>L</td><td>V</td><td>Visitante</td></tr>"
+        fixture_rows = "".join(
+            f"<tr><td>Fecha:</td><td>{round_id}</td></tr>"
+            "<tr><td>Primera División</td><td>20/12/26</td></tr>"
+            f"{headers}<tr><td>{local}</td><td>{home_goals}</td>"
+            f"<td>{away_goals}</td><td>{visitor}</td></tr>"
+            "<tr><td>LIBRE:</td><td></td><td></td><td>DEP ARENAZA</td></tr>"
+            for round_id, (local, visitor, home_goals, away_goals) in enumerate(rounds, 1)
+        )
+        html = f"""<table>
+        <tr><td>TRIANGULAR CAMPEÓN DEL AÑO 2026</td></tr>
+        <tr><td>ÚLTIMOS ENCUENTROS</td></tr><tr><td>Fecha: 1</td></tr>{headers}
+        <tr><td>SAN MARTIN</td><td>9</td><td>9</td><td>SAN MARTIN</td></tr>
+        <tr><td>FIXTURE COMPLETO, TABLAS Y RESULTADOS</td></tr>
+        {fixture_rows}</table>"""
+
+        rows = results.parse_results_html(html, "primera", annual=True)
+        self.assertEqual([row.round_id for row in rows], list(range(1, 7)))
+        self.assertEqual(rows[0].visitor, "DEP GRAL PINTO")
+        self.assertEqual((rows[0].local_goals, rows[0].visitor_goals), (None, None))
+        self.assertEqual((rows[-1].local_goals, rows[-1].visitor_goals), (0, 0))
+
+        fixtures = fixture_records([
+            dict(FIXTURES[0], id=100 + row.round_id, torneo_id=4, fecha_id=row.round_id,
+                 dia=row.date, local_id=row.local_id, visitante_id=row.visitor_id)
+            for row in rows
+        ])
+        plan = results.build_result_plan(rows, fixtures, 4)
+        self.assertTrue(plan.valid, plan.issues)
+        self.assertEqual(len(plan.entries), 1)
+        self.assertEqual(plan.entries[0].values, {"estado": "jugado", "goles_local": 0, "goles_visitante": 0})
+
     def test_recovers_postponed_score_from_original_round(self):
         html = """<table>
         <tr><td>ÚLTIMOS ENCUENTROS</td></tr><tr><td>Fecha: 11</td></tr>

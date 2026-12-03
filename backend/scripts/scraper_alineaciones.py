@@ -23,6 +23,7 @@ from operation_common import (
     add_operation_arguments,
     load_backend_environment,
     operation_context_from_args,
+    require_lineup_source,
     validate_positive_tournament_id,
 )
 
@@ -938,6 +939,7 @@ def main(
     try:
         load_backend_environment()
         context = operation_context_from_args(args)
+        require_lineup_source(context.tournament_id)
         html = (source_loader or load_lineup_source)(args.source, args.timeout)
         try:
             matches = parse_lineups_html(html)

@@ -21,6 +21,7 @@ from operation_common import (
     add_operation_arguments,
     load_backend_environment,
     operation_context_from_args,
+    ANNUAL_TOURNAMENT_ID,
     validate_positive_tournament_id,
 )
 
@@ -32,6 +33,7 @@ DEFAULT_CATEGORY_SOURCES = {
     "novena": "https://www.ligaamateurdedeportes.com.ar/novena.html",
     "decima": "https://www.ligaamateurdedeportes.com.ar/decima.html",
 }
+ANNUAL_RESULTS_SOURCE = "https://www.ligaamateurdedeportes.com.ar/primeraanual.html"
 FIXTURE_INVENTORY_LIMIT = 2000
 POSITION_INVENTORY_LIMIT = 1000
 SCORE_PATTERN = re.compile(r"\d+")
@@ -347,7 +349,7 @@ def _looks_like_incomplete_result_row(cells: Sequence[str]) -> bool:
     return len(nonempty) >= 2 and score_cells > 0
 
 
-def parse_results_html(html: str, category_name: str) -> list[OfficialResult]:
+def parse_results_html(html: str, category_name: str, *, annual: bool = False) -> list[OfficialResult]:
     """Read the latest block and completed scores from earlier fixture rounds."""
     category_key, category_id = resolve_category(category_name)
     if category_id is None:
@@ -365,20 +367,26 @@ def parse_results_html(html: str, category_name: str) -> list[OfficialResult]:
     )
     if table is None:
         raise ResultParseError("Result table containing ULTIMOS ENCUENTROS was not found")
+    if annual and not any("TRIANGULAR CAMPEON DEL ANO 2026" in _identity_text(" ".join(row)) for row in table):
+        raise ResultParseError("No se encontró el encabezado del triangular 2026.")
 
     current_round: Optional[int] = None
     current_date: Optional[str] = None
     active_round: Optional[int] = None
     historical = False
+    full_fixture = False
     headers_seen = False
     results: list[OfficialResult] = []
 
     for source_row, cells in enumerate(table, start=1):
         text = " ".join(cells)
         if "FIXTURE COMPLETO" in _identity_text(text):
-            historical = True
+            full_fixture = True
+            historical = not annual
             headers_seen = False
             current_round = None
+            continue
+        if annual and not full_fixture:
             continue
         if headers_seen and "PROXIMA" in _identity_text(text):
             break
@@ -386,7 +394,7 @@ def parse_results_html(html: str, category_name: str) -> list[OfficialResult]:
         round_match = ROUND_PATTERN.search(text)
         if round_match is not None:
             next_round = int(round_match.group(1))
-            if not historical and results and active_round is not None and next_round != active_round:
+            if not annual and not historical and results and active_round is not None and next_round != active_round:
                 break
             current_round = next_round
             current_date = None
@@ -460,6 +468,8 @@ def parse_results_html(html: str, category_name: str) -> list[OfficialResult]:
             )
         )
 
+    if annual and sorted(row.round_id or 0 for row in results) != list(range(1, 7)):
+        raise ResultParseError("El fixture completo del triangular debe tener un cruce por cada una de las seis fechas.")
     return results
 
 
@@ -774,6 +784,7 @@ def calculate_projected_standings(
     fixtures: Iterable[FixtureRecord],
     tournament_id: int,
     category_ids: Sequence[int],
+    initial_form: Optional[Mapping[int, Sequence[str]]] = None,
 ) -> StandingsProjection:
     """Calculate deterministic standings and recent form from a projected snapshot."""
     tournament_id = validate_positive_tournament_id(tournament_id)
@@ -801,14 +812,15 @@ def calculate_projected_standings(
                 "pp": 0,
                 "gf": 0,
                 "gc": 0,
-                "form": [],
+                "form": list((initial_form or {}).get(club_id, ())),
             }
             for club_id in club_ids
         }
 
         matches = sorted(
             (fixture for fixture in fixture_rows if fixture.category_id == category_id),
-            key=_fixture_sort_key,
+            key=(lambda fixture: (fixture.date or "9999", _fixture_sort_key(fixture)))
+            if initial_form is not None else _fixture_sort_key,
         )
         for fixture in matches:
             if fixture.state.strip().lower() != "jugado":
@@ -994,11 +1006,12 @@ def build_operation_plan(
     tournament_id: int,
     category_keys: Sequence[str],
     category_ids: Sequence[int],
+    initial_form: Optional[Mapping[int, Sequence[str]]] = None,
 ) -> OperationPlan:
     """Build the complete result and standings synchronization plan before writes."""
     result_plan = build_result_plan(rows, fixtures, tournament_id)
     projected = overlay_planned_results(fixtures, result_plan)
-    projection = calculate_projected_standings(projected, tournament_id, category_ids)
+    projection = calculate_projected_standings(projected, tournament_id, category_ids, initial_form)
     position_plan = (
         PositionPlan(actions=(), issues=())
         if projection.issues
@@ -1176,7 +1189,16 @@ def main(
     try:
         load_backend_environment()
         context = operation_context_from_args(args)
-        sources = _selected_sources(args.category, args.source)
+        annual = context.tournament_id == ANNUAL_TOURNAMENT_ID
+        if annual:
+            if any(category != "primera" for category in args.category or ()):
+                raise ValueError("El triangular solo tiene Primera División.")
+            overrides = _parse_source_overrides(args.source)
+            if set(overrides) - {"primera"}:
+                raise ValueError("La única fuente del triangular corresponde a Primera.")
+            sources = {"primera": overrides.get("primera", ANNUAL_RESULTS_SOURCE)}
+        else:
+            sources = _selected_sources(args.category, args.source)
         identities = [resolve_category(category) for category in sources]
         category_ids = [category_id for _, category_id in identities if category_id is not None]
         if len(category_ids) != len(sources):
@@ -1186,7 +1208,7 @@ def main(
         source_fetcher = fetcher or fetch_result_html
         for category, source in sources.items():
             html = source_fetcher(source, args.timeout)
-            parsed = parse_results_html(html, category)
+            parsed = parse_results_html(html, category, annual=annual)
             if not parsed:
                 raise ResultParseError(f"No result rows found for category {category}")
             official_rows.extend(parsed)
@@ -1194,6 +1216,22 @@ def main(
         client = (client_factory or _database_client)()
         fixtures = read_fixture_inventory(client, context.tournament_id, category_ids)
         positions = read_position_inventory(client, context.tournament_id, category_ids)
+        initial_form = None
+        if annual:
+            fixture_keys = {
+                (fixture.round_id, fixture.local_id, fixture.visitor_id)
+                for fixture in fixtures if fixture.visitor_id is not None
+            }
+            published_keys = {(row.round_id, row.local_id, row.visitor_id) for row in official_rows}
+            if published_keys != fixture_keys:
+                raise ResultParseError("Los cruces oficiales del triangular difieren del fixture guardado.")
+            initial_form = {
+                row["club_id"]: _normalize_form(row["ultimos_5"])
+                for row in client.table("racha_inicial_torneo").select("club_id,ultimos_5")
+                .eq("torneo_id", context.tournament_id).eq("categoria_id", 1).execute().data
+            }
+            if set(initial_form) != derive_participants(fixtures, category_ids)[1]:
+                raise ResultParseError("Falta la racha inicial de algún participante del triangular.")
         plan = build_operation_plan(
             official_rows,
             fixtures,
@@ -1201,6 +1239,7 @@ def main(
             context.tournament_id,
             tuple(sources),
             category_ids,
+            initial_form,
         )
         print(render_report(context, plan), file=output)
         if not plan.valid:
