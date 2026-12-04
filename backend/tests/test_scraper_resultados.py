@@ -198,6 +198,14 @@ class ResultParsingTests(unittest.TestCase):
         self.assertEqual(len(plan.entries), 1)
         self.assertEqual(plan.entries[0].values, {"estado": "jugado", "goles_local": 0, "goles_visitante": 0})
 
+        first, last = rows[0], rows[-1]
+        merged = results.merge_annual_lineup_scores(rows, fixtures, {
+            (first.round_id, first.local_id, first.visitor_id): (0, 1),
+            (last.round_id, last.local_id, last.visitor_id): (2, 1),
+        })
+        self.assertEqual((merged[0].local_goals, merged[0].visitor_goals), (0, 1))
+        self.assertEqual((merged[-1].local_goals, merged[-1].visitor_goals), (0, 0))
+
     def test_recovers_postponed_score_from_original_round(self):
         html = """<table>
         <tr><td>ÚLTIMOS ENCUENTROS</td></tr><tr><td>Fecha: 11</td></tr>

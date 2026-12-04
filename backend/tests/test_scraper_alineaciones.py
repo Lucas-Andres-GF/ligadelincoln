@@ -143,6 +143,25 @@ class FakeClient:
 
 
 class LineupParsingTests(unittest.TestCase):
+    def test_annual_archive_reads_score_and_unattributed_own_goal_for_selected_round(self):
+        first = single_match_html().split("<table>", 1)[1].split("</table>", 1)[0]
+        second = single_match_html((0, 1), (("AUTOGOL", "0-1"),))
+        second = second.split("<table>", 1)[1].split("</table>", 1)[0]
+        html = (
+            "<table><tr><td>TRIANGULAR ANUAL - PRIMERA FECHA</td></tr>"
+            f"{first}<tr><td>TRIANGULAR ANUAL - SEGUNDA FECHA</td></tr>{second}</table>"
+        )
+        scores = lineups.parse_annual_lineup_scores(html)
+        self.assertEqual(scores, {(1, 1, 8): (0, 0), (2, 1, 8): (0, 1)})
+        match = lineups.parse_lineups_html(html, annual=True, selected_round=2)[0]
+        self.assertEqual(match.unattributed_own_goals, (0, 1))
+        self.assertTrue(all(player.own_goals == 0 for player in match.local_players))
+        fixture = dict(INVENTORY[0], torneo_id=4, fecha_id=2)
+        plan = lineups.build_replacement_plan([match], fixture_records([fixture]), 4, 2, 1)
+        self.assertTrue(plan.valid, plan.issues)
+        event = next(row for row in plan.entries[0].lineup_rows if row["numero"] == 0)
+        self.assertEqual((event["equipo_id"], event["nombre"], event["goles_en_contra"]), (1, "Autogol", 1))
+
     def test_annual_lineup_accepts_one_match_and_uses_the_selected_round_when_omitted(self):
         html = single_match_html().replace("PRIMERA - FECHA: OCTAVA", "TRIANGULAR CAMPEÓN DEL AÑO 2026")
         matches = lineups.parse_lineups_html(html, annual=True, selected_round=1)

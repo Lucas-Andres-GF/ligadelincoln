@@ -4,6 +4,7 @@ import { annualStandings } from '../utils/annualStandings'
 import { getEscudoPath, supabase } from '../utils/supabase'
 import { hasCompleteScore, isMatchPlayed } from '../utils/matchState'
 import { isMatchLive } from '../utils/matchTiming'
+import { buildLineupScorerLabels } from '../utils/lineupScorers'
 import { useMatchClock } from '../hooks/useMatchClock'
 import LiveMatchBadge from './LiveMatchBadge'
 import MatchRoundBadge from './MatchRoundBadge'
@@ -27,6 +28,7 @@ function Club({ id, home = false }) {
 export default function AnnualTournament() {
   const [tournament, setTournament] = useState(null)
   const [initialForm, setInitialForm] = useState([])
+  const [scorers, setScorers] = useState({})
   const [error, setError] = useState('')
   const now = useMatchClock()
 
@@ -54,7 +56,7 @@ export default function AnnualTournament() {
 
       const [fixturesResult, formResult] = await Promise.all([
         supabase.from('partidos')
-          .select('fecha_id,dia,hora,local_id,visitante_id,estado,goles_local,goles_visitante')
+          .select('id,fecha_id,dia,hora,local_id,visitante_id,estado,goles_local,goles_visitante')
           .eq('torneo_id', edition.id).eq('categoria_id', 1).not('visitante_id', 'is', null)
           .order('fecha_id'),
         supabase.from('racha_inicial_torneo').select('club_id,ultimos_5')
@@ -64,6 +66,13 @@ export default function AnnualTournament() {
       if (!fixturesResult.error) setTournament({ id: edition.id, matches: fixturesResult.data })
       if (!formResult.error) setInitialForm(formResult.data ?? [])
       if (fixturesResult.error || formResult.error) setError('No se pudieron cargar todos los datos del triangular.')
+      const played = (fixturesResult.data ?? []).filter(isMatchPlayed)
+      if (played.length) {
+        const { data } = await supabase.from('alineaciones')
+          .select('partido_id,equipo_id,nombre,goleo,goles_en_contra')
+          .in('partido_id', played.map(({ id }) => id)).or('goleo.gt.0,goles_en_contra.gt.0')
+        if (!cancelled) setScorers(buildLineupScorerLabels(played, data))
+      }
     }
     void load()
     return () => { cancelled = true }
@@ -111,6 +120,12 @@ export default function AnnualTournament() {
                         </span>
                         <Club id={match.visitante_id} />
                       </div>
+                      {played && (scorers[match.id]?.local.length > 0 || scorers[match.id]?.visitor.length > 0) && (
+                        <div className='mt-1 grid grid-cols-2 gap-4 text-xs text-green-200'>
+                          <span className='text-right'>{scorers[match.id].local.join(' · ')}</span>
+                          <span>{scorers[match.id].visitor.join(' · ')}</span>
+                        </div>
+                      )}
                       {freeName && (
                         <p className='mt-2 flex items-center justify-center gap-2 border-t border-green-800/35 pt-2 text-xs sm:text-sm'>
                           <span className='font-medium text-green-100'>{freeName.replace('Dep. ', 'Deportivo ').replace('San Martin', 'San Martín')}</span>

@@ -99,6 +99,7 @@ class OfficialMatch:
     local_coach: Optional[str]
     visitor_coach: Optional[str]
     referee: Optional[str]
+    unattributed_own_goals: tuple[int, int] = (0, 0)  # Benefiting sides, local and visitor.
 
 
 @dataclass(frozen=True)
@@ -337,13 +338,14 @@ def _goal_counts(
     local_players: Sequence[OfficialPlayer],
     visitor_players: Sequence[OfficialPlayer],
     final_score: tuple[int, int],
-) -> tuple[dict[int, int], dict[int, int], dict[int, int], dict[int, int]]:
+) -> tuple[dict[int, int], dict[int, int], dict[int, int], dict[int, int], tuple[int, int]]:
     local_goals: dict[int, int] = {}
     visitor_goals: dict[int, int] = {}
     local_own_goals: dict[int, int] = {}
     visitor_own_goals: dict[int, int] = {}
     unconfirmed_local_goals = 0
     unconfirmed_visitor_goals = 0
+    unattributed_local = unattributed_visitor = 0
     previous = (0, 0)
     for source_row, cells in rows:
         if len(cells) <= 7:
@@ -377,6 +379,11 @@ def _goal_counts(
         visitor_delta = current[1] - previous[1]
         if (local_delta, visitor_delta) not in {(1, 0), (0, 1)}:
             raise LineupParseError(f"Malformed scoring sequence at source row {source_row}")
+        if identity_text(scorer) == "AUTOGOL":
+            unattributed_local += local_delta
+            unattributed_visitor += visitor_delta
+            previous = current
+            continue
         if identity_text(scorer) == "A CONFIRMAR":
             # The official score advances even when the scorer has not been published.
             unconfirmed_local_goals += local_delta
@@ -405,8 +412,8 @@ def _goal_counts(
         previous = current
 
     attributed_score = (
-        sum(local_goals.values()) + sum(visitor_own_goals.values()) + unconfirmed_local_goals,
-        sum(visitor_goals.values()) + sum(local_own_goals.values()) + unconfirmed_visitor_goals,
+        sum(local_goals.values()) + sum(visitor_own_goals.values()) + unconfirmed_local_goals + unattributed_local,
+        sum(visitor_goals.values()) + sum(local_own_goals.values()) + unconfirmed_visitor_goals + unattributed_visitor,
     )
     if previous != final_score or attributed_score != final_score:
         raise LineupParseError(
@@ -414,7 +421,7 @@ def _goal_counts(
             f"header={final_score[0]}-{final_score[1]} "
             f"events={attributed_score[0]}-{attributed_score[1]}"
         )
-    return local_goals, visitor_goals, local_own_goals, visitor_own_goals
+    return local_goals, visitor_goals, local_own_goals, visitor_own_goals, (unattributed_local, unattributed_visitor)
 
 
 def _parse_match_block(
@@ -499,7 +506,7 @@ def _parse_match_block(
             f"Incomplete match block at source row {source_row}: both teams require players"
         )
 
-    local_goals, visitor_goals, local_own_goals, visitor_own_goals = _goal_counts(
+    local_goals, visitor_goals, local_own_goals, visitor_own_goals, unattributed_own_goals = _goal_counts(
         rows,
         local_players,
         visitor_players,
@@ -541,28 +548,15 @@ def _parse_match_block(
         local_coach=coaches[0] if coaches else None,
         visitor_coach=coaches[1] if len(coaches) > 1 else None,
         referee=referee,
+        unattributed_own_goals=unattributed_own_goals,
     )
 
 
-def parse_lineups_html(
-    html: str, *, annual: bool = False, selected_round: Optional[int] = None,
-) -> list[OfficialMatch]:
-    """Parse the one supported official Primera lineup table."""
-    soup = BeautifulSoup(html, "html.parser")
-    text = soup.get_text(" ", strip=True)
-    is_annual_source = re.search(r"\b(?:TRIANGULAR|CAMPEON (?:DEL ANO|ANUAL))\b", identity_text(text))
-    if annual and not is_annual_source:
-        raise LineupNotPublished("La página todavía no identifica las alineaciones del triangular.")
-    if is_annual_source and not annual:
-        raise LineupNotPublished("La publicación actual corresponde al triangular.")
-    try:
-        round_id = _parse_round(text)
-    except LineupParseError:
-        if not annual or selected_round is None:
-            raise
-        round_id = selected_round
-    if annual and selected_round is not None and round_id != selected_round:
-        raise LineupNotPublished(f"La página publica la jornada {round_id}; se pidió la {selected_round}.")
+def _is_annual_lineup(text: str) -> bool:
+    return bool(re.search(r"\b(?:TRIANGULAR|CAMPEON (?:DEL ANO|ANUAL))\b", identity_text(text)))
+
+
+def _lineup_blocks(soup: BeautifulSoup):
     candidate_tables: list[tuple[Tag, list[tuple[int, Sequence[Tag]]], list[int]]] = []
     for table in soup.find_all("table"):
         if table.find("table"):
@@ -589,19 +583,69 @@ def parse_lineups_html(
         )
 
     _, rows, starts = candidate_tables[0]
-    if annual and len(starts) != 1:
-        raise LineupParseError("Se esperaba un solo cruce en la jornada del triangular.")
+    # Associate each match with its own heading, including when all six share a table.
+    round_id = None
+    previous_start = -1
+    for position, start in enumerate(starts):
+        for _, cells in rows[previous_start + 1:start]:
+            for cell in cells:
+                heading = _cell_text(cell)
+                if _is_annual_lineup(heading) and "FECHA" in heading:
+                    round_id = _parse_round(heading)
+        end = starts[position + 1] if position + 1 < len(starts) else len(rows)
+        yield round_id, rows[start:end]
+        previous_start = start
+        round_id = None
+
+
+def parse_annual_lineup_scores(html: str) -> dict[tuple[int, int, int], tuple[int, int]]:
+    """Read score headers independently of whether the player details can be parsed."""
+    soup = BeautifulSoup(html, "html.parser")
+    if not _is_annual_lineup(soup.get_text(" ", strip=True)):
+        return {}
+    scores = {}
+    try:
+        for round_id, rows in _lineup_blocks(soup):
+            header = _match_header(rows[0][1])
+            if round_id not in range(1, 7) or header is None:
+                continue
+            local, local_goals, visitor_goals, visitor = header
+            key = (round_id, resolve_club_id(local), resolve_club_id(visitor))
+            if key in scores:
+                raise LineupParseError(f"Marcador duplicado en alineaciones para la jornada {round_id}.")
+            scores[key] = (local_goals, visitor_goals)
+    except LineupNotPublished:
+        pass
+    return scores
+
+
+def parse_lineups_html(
+    html: str, *, annual: bool = False, selected_round: Optional[int] = None,
+) -> list[OfficialMatch]:
+    """Parse the official lineup table, selecting one round for the triangular."""
+    soup = BeautifulSoup(html, "html.parser")
+    text = soup.get_text(" ", strip=True)
+    if annual != _is_annual_lineup(text):
+        raise LineupNotPublished("La publicación actual corresponde a otro torneo.")
+    regular_round = None if annual else _parse_round(text)
+    blocks = list(_lineup_blocks(soup))
+    if annual and len(blocks) == 1 and blocks[0][0] is None:
+        try:
+            round_id = _parse_round(text)
+        except LineupParseError:
+            round_id = selected_round
+        blocks = [(round_id, blocks[0][1])]
     class_styles = _style_classes(soup)
     matches: list[OfficialMatch] = []
-    for position, start in enumerate(starts):
-        end = starts[position + 1] if position + 1 < len(starts) else len(rows)
-        block_rows = rows[start:end]
-        header = _match_header(block_rows[0][1])
-        if header is None:
+    for round_id, rows in blocks:
+        if annual and (round_id is None or selected_round is not None and round_id != selected_round):
             continue
-        matches.append(_parse_match_block(block_rows, round_id, class_styles))
+        if _match_header(rows[0][1]) is not None:
+            matches.append(_parse_match_block(rows, round_id if annual else regular_round, class_styles))
     if not matches:
         raise LineupNotPublished("No alineaciones publicadas para la fecha actual")
+    if annual and len(matches) != 1:
+        raise LineupParseError("Seleccioná una jornada con un único partido del triangular.")
     return matches
 
 
@@ -804,6 +848,23 @@ def build_replacement_plan(
             )
         if duplicate_found:
             continue
+
+        # Jersey zero represents a match event with no identified player.
+        for team_id, count in zip((match.visitor_id, match.local_id), match.unattributed_own_goals):
+            if count:
+                rows.append({
+                    "categoria_id": category_id,
+                    "partido_id": target.id,
+                    "equipo_id": team_id,
+                    "numero": 0,
+                    "nombre": "Autogol",
+                    "es_titular": False,
+                    "tiempo": "PT",
+                    "goleo": 0,
+                    "goles_en_contra": count,
+                    "roja": False,
+                    "fecha_id": round_id,
+                })
 
         metadata = {
             key: value

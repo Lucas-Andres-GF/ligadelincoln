@@ -64,7 +64,8 @@ export function buildLineupScorerLabels(matches, lineupRows) {
     const normalSide = teamId === identity.localId ? 'local' : 'visitor'
 
     appendLabels(labelsByMatch[matchId][normalSide], `${abbreviatedName} ⚽`, normalGoals)
-    appendLabels(labelsByMatch[matchId][ownSide], `${abbreviatedName} (E/C) ⚽`, ownGoals)
+    const ownGoalLabel = row.nombre === 'Autogol' ? 'Autogol ⚽' : `${abbreviatedName} (E/C) ⚽`
+    appendLabels(labelsByMatch[matchId][ownSide], ownGoalLabel, ownGoals)
   }
 
   return labelsByMatch

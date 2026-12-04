@@ -12,6 +12,7 @@ from dataclasses import dataclass, replace
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Optional, Sequence, TextIO
+from urllib.error import URLError
 from urllib.parse import urlparse
 from urllib.request import urlopen
 
@@ -24,6 +25,7 @@ from operation_common import (
     ANNUAL_TOURNAMENT_ID,
     validate_positive_tournament_id,
 )
+from scraper_alineaciones import DEFAULT_SOURCE_URL as ANNUAL_LINEUPS_SOURCE, parse_annual_lineup_scores
 
 
 DEFAULT_CATEGORY_SOURCES = {
@@ -1172,6 +1174,34 @@ def _database_client() -> Any:
     return supabase
 
 
+def merge_annual_lineup_scores(
+    rows: list[OfficialResult],
+    fixtures: Sequence[FixtureRecord],
+    scores: Mapping[tuple[int, int, int], tuple[int, int]],
+) -> list[OfficialResult]:
+    fixtures_by_key = {(match.round_id, match.local_id, match.visitor_id): match for match in fixtures}
+    rows_by_key = {(row.round_id, row.local_id, row.visitor_id): row for row in rows}
+    for key, (home, away) in scores.items():
+        fixture = fixtures_by_key.get(key)
+        if fixture is None:
+            raise ResultParseError(f"El cruce de alineaciones de la jornada {key[0]} difiere del fixture guardado.")
+        row = rows_by_key.get(key)
+        if row is not None and (
+            (row.local_goals is not None and row.visitor_goals is not None)
+            or "SUSPEND" in _identity_text(row.observation)
+        ):
+            continue
+        if row is None:
+            row = OfficialResult(
+                source_row=0, category_raw="Primera", category_key="primera",
+                category_id=fixture.category_id, round_id=fixture.round_id, date=fixture.date,
+                local="", local_id=fixture.local_id, visitor="", visitor_id=fixture.visitor_id,
+                local_goals=None, visitor_goals=None, score_raw="",
+            )
+        rows_by_key[key] = replace(row, local_goals=home, visitor_goals=away, score_raw=f"{home}-{away}", pending=False)
+    return list(rows_by_key.values())
+
+
 def main(
     argv: Optional[Sequence[str]] = None,
     *,
@@ -1205,12 +1235,20 @@ def main(
             raise RuntimeError("A selected category is missing an authoritative numeric identity")
 
         official_rows: list[OfficialResult] = []
+        annual_source_error = None
         source_fetcher = fetcher or fetch_result_html
         for category, source in sources.items():
-            html = source_fetcher(source, args.timeout)
-            parsed = parse_results_html(html, category, annual=annual)
-            if not parsed:
-                raise ResultParseError(f"No result rows found for category {category}")
+            try:
+                html = source_fetcher(source, args.timeout)
+                parsed = parse_results_html(html, category, annual=annual)
+                if not parsed:
+                    raise ResultParseError(f"No result rows found for category {category}")
+            except (URLError, TimeoutError, ResultParseError) as exc:
+                if not annual:
+                    raise
+                annual_source_error = exc
+                print(f"Fuente principal del triangular no disponible: {exc}", file=output)
+                continue
             official_rows.extend(parsed)
 
         client = (client_factory or _database_client)()
@@ -1223,8 +1261,25 @@ def main(
                 for fixture in fixtures if fixture.visitor_id is not None
             }
             published_keys = {(row.round_id, row.local_id, row.visitor_id) for row in official_rows}
-            if published_keys != fixture_keys:
+            if official_rows and published_keys != fixture_keys:
                 raise ResultParseError("Los cruces oficiales del triangular difieren del fixture guardado.")
+            if not official_rows or any(row.local_goals is None or row.visitor_goals is None for row in official_rows):
+                try:
+                    scores = parse_annual_lineup_scores(source_fetcher(ANNUAL_LINEUPS_SOURCE, args.timeout))
+                    merged = merge_annual_lineup_scores(official_rows, fixtures, scores)
+                    fallback_count = sum(row.local_goals is not None and row.visitor_goals is not None for row in merged)
+                    fallback_count -= sum(
+                        row.local_goals is not None and row.visitor_goals is not None for row in official_rows
+                    )
+                    if fallback_count:
+                        print(f"Marcadores tomados de Alineaciones: {fallback_count}", file=output)
+                    official_rows = merged
+                except (URLError, TimeoutError, ValueError) as exc:
+                    if not official_rows:
+                        raise
+                    print(f"No se pudo usar Alineaciones como respaldo: {exc}", file=output)
+                if not official_rows and annual_source_error is not None:
+                    raise annual_source_error
             initial_form = {
                 row["club_id"]: _normalize_form(row["ultimos_5"])
                 for row in client.table("racha_inicial_torneo").select("club_id,ultimos_5")

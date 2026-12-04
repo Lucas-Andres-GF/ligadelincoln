@@ -65,12 +65,13 @@ const { data: aliData, error: alineacionesError } = await supabase
   .order('numero')
 
 const alineaciones = aliData || []
+const anonymousOwnGoals = alineaciones.filter(a => a.numero === 0 && a.nombre === 'Autogol')
 
 // Configure Edge cache: 60s max-age, 300s stale-while-revalidate for fast response
 Astro.response.headers.set('Cache-Control', 'public, s-maxage=60, stale-while-revalidate=300')
 
-const aliLocal = alineaciones.filter(a => a.equipo_id === partido.local_id)
-const aliVisita = alineaciones.filter(a => a.equipo_id === partido.visitante_id)
+const aliLocal = alineaciones.filter(a => a.equipo_id === partido.local_id && !anonymousOwnGoals.includes(a))
+const aliVisita = alineaciones.filter(a => a.equipo_id === partido.visitante_id && !anonymousOwnGoals.includes(a))
 
 const escudos = {
   1: '/escudos/argentino.png', 2: '/escudos/atl.pasteur.png', 3: '/escudos/atl.roberts.png',
@@ -179,6 +180,9 @@ if (partido.dia) {
       <div class="flex min-w-0 flex-col items-center gap-3">
         <img src={escudos[partido.local_id]} alt={nombreLocal} class="h-20 w-20 object-contain drop-shadow-[0_10px_18px_rgba(0,0,0,0.38)] sm:h-28 sm:w-28" />
         <span class="text-center font-[var(--font-display)] text-base font-black uppercase leading-tight tracking-wide text-green-100 sm:text-2xl">{nombreLocal}</span>
+        {anonymousOwnGoals.filter(a => a.equipo_id === partido.visitante_id).map(a => (
+          <span class="text-xs text-green-200">{Array(a.goles_en_contra).fill('Autogol ⚽').join(' · ')}</span>
+        ))}
       </div>
       
       <div class="flex items-center gap-3 rounded-2xl border border-yellow-300/15 bg-black/10 px-3 py-3 sm:px-6">
@@ -190,6 +194,9 @@ if (partido.dia) {
       <div class="flex min-w-0 flex-col items-center gap-3">
         <img src={escudos[partido.visitante_id]} alt={nombreVisita} class="h-20 w-20 object-contain drop-shadow-[0_10px_18px_rgba(0,0,0,0.38)] sm:h-28 sm:w-28" />
         <span class="text-center font-[var(--font-display)] text-base font-black uppercase leading-tight tracking-wide text-green-100 sm:text-2xl">{nombreVisita}</span>
+        {anonymousOwnGoals.filter(a => a.equipo_id === partido.local_id).map(a => (
+          <span class="text-xs text-green-200">{Array(a.goles_en_contra).fill('Autogol ⚽').join(' · ')}</span>
+        ))}
       </div>
     </div>
 
