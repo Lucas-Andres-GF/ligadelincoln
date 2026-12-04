@@ -492,11 +492,11 @@ export default function PartidosHoy() {
                     const esSuspendido = estadoNormalizado === 'suspendido'
                     const tieneObservacion = Boolean(match.estado && !['programado', 'jugado', 'libre'].includes(estadoNormalizado))
                     const mostrarCancha = debeMostrarCancha(match.cancha, match.local?.nombre)
-                    const linkPartido = seJugo && Number(categoriaId) === 1 && !isLibre
+                    const linkPartido = seJugo && Number(match.categoria_id) === 1 && !isLibre
                     const matchUrl = linkPartido
                       ? withTorneoParam(
-                          `/partido/t${selectedTorneoId}-p${match.id}-${slugify(match.local?.nombre || '')}-vs-${slugify(match.visitante?.nombre || '')}`,
-                          selectedTorneoId,
+                          `/partido/t${match.torneo_id}-p${match.id}-${slugify(match.local?.nombre || '')}-vs-${slugify(match.visitante?.nombre || '')}`,
+                          match.torneo_id,
                         )
                       : null
 

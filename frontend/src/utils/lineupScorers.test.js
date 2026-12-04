@@ -45,6 +45,15 @@ test('credits a local player own goal to the visitor side', () => {
   })
 })
 
+test('shows an unattributed own goal as (E/C) on the benefiting side', () => {
+  const labels = buildLineupScorerLabels(
+    [match],
+    [{ partido_id: 101, equipo_id: 10, nombre: 'Autogol', goles_en_contra: 1 }],
+  )
+
+  assert.deepEqual(labels[101], { local: [], visitor: ['(E/C) ⚽'] })
+})
+
 test('credits a visitor player own goal to the local side', () => {
   const labels = buildLineupScorerLabels(
     [match],

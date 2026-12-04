@@ -181,7 +181,7 @@ if (partido.dia) {
         <img src={escudos[partido.local_id]} alt={nombreLocal} class="h-20 w-20 object-contain drop-shadow-[0_10px_18px_rgba(0,0,0,0.38)] sm:h-28 sm:w-28" />
         <span class="text-center font-[var(--font-display)] text-base font-black uppercase leading-tight tracking-wide text-green-100 sm:text-2xl">{nombreLocal}</span>
         {anonymousOwnGoals.filter(a => a.equipo_id === partido.visitante_id).map(a => (
-          <span class="text-xs text-green-200">{Array(a.goles_en_contra).fill('Autogol ⚽').join(' · ')}</span>
+          <span class="text-xs text-green-200">{Array(a.goles_en_contra).fill('(E/C) ⚽').join(' · ')}</span>
         ))}
       </div>
       
@@ -195,7 +195,7 @@ if (partido.dia) {
         <img src={escudos[partido.visitante_id]} alt={nombreVisita} class="h-20 w-20 object-contain drop-shadow-[0_10px_18px_rgba(0,0,0,0.38)] sm:h-28 sm:w-28" />
         <span class="text-center font-[var(--font-display)] text-base font-black uppercase leading-tight tracking-wide text-green-100 sm:text-2xl">{nombreVisita}</span>
         {anonymousOwnGoals.filter(a => a.equipo_id === partido.local_id).map(a => (
-          <span class="text-xs text-green-200">{Array(a.goles_en_contra).fill('Autogol ⚽').join(' · ')}</span>
+          <span class="text-xs text-green-200">{Array(a.goles_en_contra).fill('(E/C) ⚽').join(' · ')}</span>
         ))}
       </div>
     </div>
