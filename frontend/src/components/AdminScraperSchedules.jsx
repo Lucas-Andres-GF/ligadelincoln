@@ -150,7 +150,13 @@ export default function AdminScraperSchedules({ supabase, operations, categories
             </select>
           </Field>
           <Field label='Torneo'>
-            <select className={inputClass} value={tournament} onChange={(e) => setTournament(e.target.value)}>
+            <select className={inputClass} value={tournament} onChange={(e) => {
+              const nextTournament = e.target.value
+              setTournament(nextTournament)
+              if (nextTournament === 'annual' && scraper === 'resultados') {
+                setScraper('resultados_alineaciones')
+              }
+            }}>
               <option value='regular'>Torneo principal{ACTIVE_TORNEO_ID && ` (ID ${ACTIVE_TORNEO_ID})`}</option>
               {annualTournament && <option value='annual'>{annualTournament.nombre} (ID {annualTournament.id})</option>}
               <option value='custom'>Otro ID de torneo</option>
@@ -193,6 +199,11 @@ export default function AdminScraperSchedules({ supabase, operations, categories
             <input className={inputClass} name='confirm' autoComplete='off' placeholder='Escribí ESCRIBIR' required />
           </Field>
           <button type='submit' className='self-end rounded-lg bg-green-300 px-4 py-2 text-sm font-bold text-green-950 enabled:hover:bg-green-200 disabled:opacity-50'>Guardar programación</button>
+          {isAnnual && scraper === 'resultados' && (
+            <p className='text-xs text-green-100/75 sm:col-span-2 lg:col-span-4'>
+              Resultados actualiza marcadores y posiciones. Elegí Resultados + alineaciones para cargar también los jugadores y los goleadores.
+            </p>
+          )}
         </fieldset>
       </form>
       {actionError && <p role='alert' className='mt-3 text-sm text-red-200'>{actionError}</p>}

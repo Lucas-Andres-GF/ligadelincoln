@@ -149,10 +149,14 @@ class LineupParsingTests(unittest.TestCase):
         second = second.split("<table>", 1)[1].split("</table>", 1)[0]
         html = (
             "<table><tr><td>TRIANGULAR ANUAL - PRIMERA FECHA</td></tr>"
-            f"{first}<tr><td>TRIANGULAR ANUAL - SEGUNDA FECHA</td></tr>{second}</table>"
+            f"{first}<tr><td>TRIANGULAR ANUAL - SEGUNDA FECHA</td></tr>{second}"
+            "<tr><td>TRIANGULAR ANUAL - TERCERA FECHA</td></tr>"
+            "<tr><td>DEP GRAL PINTO</td><td></td><td></td><td>DEP ARENAZA</td></tr></table>"
         )
         scores = lineups.parse_annual_lineup_scores(html)
         self.assertEqual(scores, {(1, 1, 8): (0, 0), (2, 1, 8): (0, 1)})
+        with self.assertRaises(lineups.LineupNotPublished):
+            lineups.parse_lineups_html(html, annual=True, selected_round=3)
         match = lineups.parse_lineups_html(html, annual=True, selected_round=2)[0]
         self.assertEqual(match.unattributed_own_goals, (0, 1))
         self.assertTrue(all(player.own_goals == 0 for player in match.local_players))
