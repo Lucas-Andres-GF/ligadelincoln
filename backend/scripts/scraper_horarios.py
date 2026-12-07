@@ -16,6 +16,7 @@ from urllib.request import urlopen
 
 from operation_common import (
     A_REPROGRAMAR,
+    ANNUAL_TOURNAMENT_ID,
     OperationContext,
     add_operation_arguments,
     argentina_today,
@@ -27,6 +28,7 @@ from operation_common import (
 
 DEFAULT_SOURCE_URL = "https://www.ligaamateurdedeportes.com.ar/horarios.html"
 INVENTORY_LIMIT = 1000
+SPRING_SUMMER_2026_ID = 3
 
 DURATION_MINUTES = {
     "primera": 105,
@@ -696,21 +698,40 @@ def _database_client() -> Any:
     return supabase
 
 
-def scope_december_2026_schedule(rows, tournament_id):
-    """Separate the annual Primera fixtures from the shared December bulletin."""
-    if tournament_id not in (3, 4):
-        return rows
+def scope_shared_schedule(
+    rows: Sequence[ScheduleRow],
+    fixtures: Sequence[FixtureRecord],
+    tournament_id: int,
+    today: str,
+) -> list[ScheduleRow]:
+    """Identify the tournament of each row in the shared official bulletin."""
+    fixtures_by_match: dict[tuple[Optional[int], Optional[int], Optional[int]], list[FixtureRecord]] = {}
+    for fixture in fixtures:
+        if fixture.visitor_id is not None:
+            key = (fixture.category_id, fixture.local_id, fixture.visitor_id)
+            fixtures_by_match.setdefault(key, []).append(fixture)
 
-    annual_slots = {
-        ("2026-12-03", 10, 7), ("2026-12-06", 6, 10),
-        ("2026-12-09", 7, 6), ("2026-12-13", 7, 10),
-        ("2026-12-16", 10, 6), ("2026-12-20", 6, 7),
-    }
-
-    def is_annual(row):
-        return row.category_id == 1 and (row.date, row.local_id, row.visitor_id) in annual_slots
-
-    return [row for row in rows if is_annual(row) == (tournament_id == 4)]
+    scoped_rows = []
+    for row in rows:
+        candidates = fixtures_by_match.get((row.category_id, row.local_id, row.visitor_id), [])
+        tournaments = {fixture.tournament_id for fixture in candidates}
+        if len(tournaments) > 1:
+            same_day = {item.tournament_id for item in candidates if row.date and item.date == row.date}
+            same_round = {
+                item.tournament_id for item in candidates if row.round_id is not None and item.round_id == row.round_id
+            }
+            pending = {item.tournament_id for item in candidates if item.estado != "jugado"}
+            if len(same_day) == 1:
+                tournaments = same_day
+            elif len(same_round) == 1:
+                tournaments = same_round
+            elif (row.date is None or row.date >= today) and len(pending) == 1:
+                tournaments = pending
+        if len(tournaments) != 1:
+            raise ScheduleParseError(f"No se pudo identificar un único torneo para {_row_label(row)}.")
+        if tournament_id in tournaments:
+            scoped_rows.append(row)
+    return scoped_rows
 
 
 def main(
@@ -732,11 +753,19 @@ def main(
         context = operation_context_from_args(args)
         html = (fetcher or fetch_schedule_html)(args.source, args.timeout)
         parsed_rows = parse_schedule_html(html)
-        calculated_rows = calculate_schedule_times(parsed_rows)
-        calculated_rows = scope_december_2026_schedule(calculated_rows, context.tournament_id)
         client = (client_factory or _database_client)()
         inventory = read_fixture_inventory(client, context.tournament_id)
-        plan = build_update_plan(calculated_rows, inventory, context.tournament_id)
+        today = argentina_today()
+        shared_tournaments = (SPRING_SUMMER_2026_ID, ANNUAL_TOURNAMENT_ID)
+        if context.tournament_id in shared_tournaments and parsed_rows:
+            other_tournament = next(item for item in shared_tournaments if item != context.tournament_id)
+            other_inventory = read_fixture_inventory(client, other_tournament)
+            parsed_rows = scope_shared_schedule(parsed_rows, inventory + other_inventory, context.tournament_id, today)
+            if not parsed_rows:
+                print(f"El cronograma no tiene partidos para el torneo {context.tournament_id}.", file=output)
+                return 0
+        calculated_rows = calculate_schedule_times(parsed_rows, today=today)
+        plan = build_update_plan(calculated_rows, inventory, context.tournament_id, today=today)
         print(render_report(context, plan), file=output)
         if not plan.valid:
             return 1

@@ -217,6 +217,19 @@ class ScheduleParsingTests(unittest.TestCase):
 
 
 class SchedulePlanningTests(unittest.TestCase):
+    def test_shared_schedule_keeps_rescheduled_annual_match_out_of_spring_summer(self):
+        annual_row = replace(parsed_rows()[0], date="2026-12-10", round_id=None)
+        junior_row = parsed_rows()[1]
+        regular, junior = [replace(item, tournament_id=3) for item in fixture_records()[:2]]
+        regular = replace(regular, date="2026-11-20", estado="jugado")
+        annual = replace(regular, id=202, tournament_id=4, date="2026-12-09", estado="programado")
+        rows = [annual_row, junior_row]
+        inventory = [regular, junior, annual]
+        self.assertEqual(schedule.scope_shared_schedule(rows, inventory, 4, "2026-12-07"), [annual_row])
+        self.assertEqual(schedule.scope_shared_schedule(rows, inventory, 3, "2026-12-07"), [junior_row])
+        with self.assertRaises(schedule.ScheduleParseError):
+            schedule.scope_shared_schedule(rows, [replace(regular, estado="programado"), junior, annual], 4, "2026-12-07")
+
     def test_wrong_round_heading_matches_a_unique_fixture_without_changing_its_round(self) -> None:
         row = replace(parsed_rows()[0], round_id=9)
         fixture = replace(fixture_records()[0], round_id=10)
